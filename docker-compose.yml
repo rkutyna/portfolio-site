@@ -1,10 +1,19 @@
 #version: '3.8'
 
+# Docker keeps json-file logs forever by default and rk-minipc has no
+# daemon-wide rotation, so every service caps its own (3 x 10 MB).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   server:
     build: ./server
     container_name: portfolio-api-server
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "127.0.0.1:3001:3001"
     networks:
@@ -50,6 +59,7 @@ services:
         NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL}
     container_name: portfolio-web-client
     restart: unless-stopped
+    logging: *default-logging
     environment:
       # Server-side rendering talks to the API container directly; going out
       # through the public hostname would leave the tunnel and come back.
@@ -76,6 +86,7 @@ services:
     build: ./worker
     container_name: portfolio-photo-worker
     restart: unless-stopped
+    logging: *default-logging
     environment:
       - API_SERVER_URL=${API_SERVER_URL}
       - DB_HOST=db
@@ -107,6 +118,7 @@ services:
     image: postgres:15-alpine
     container_name: portfolio-postgres-db
     restart: unless-stopped
+    logging: *default-logging
     environment:
       - POSTGRES_USER=${PORTFOLIO_DB_USER:-myuser}
       - POSTGRES_PASSWORD=${PORTFOLIO_DB_PASSWORD:-password}

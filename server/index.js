@@ -29,6 +29,54 @@ app.use(cors({
   ],
   // credentials: true // Uncomment if you ever use cookies for auth
 }));
+
+// --- Client-side logs ---
+// Public and unauthenticated, and every accepted report becomes a log line, so
+// it is throttled per IP, takes only a small body, and truncates what it logs.
+// Registered ahead of the global JSON parser (and the request loggers) so the
+// 1 MB limit never applies here and throttled requests write nothing.
+const CLIENT_LOG_LEVELS = new Set(['error', 'warn', 'info', 'http']);
+const CLIENT_LOG_MESSAGE_MAX = 2000;
+const CLIENT_LOG_STACK_MAX = 4000;
+const clientLogLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+const clientLogParser = express.json({ limit: '8kb' });
+
+app.post('/api/client-logs', clientLogLimiter, (req, res, next) => {
+  clientLogParser(req, res, (err) => {
+    if (err) {
+      return res.status(err.status === 413 ? 413 : 400).json({ error: 'Invalid log payload' });
+    }
+    next();
+  });
+}, (req, res) => {
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    return res.status(400).json({ error: 'Invalid log payload' });
+  }
+
+  const { level = 'info', message = '', stack = '' } = req.body;
+  if (typeof level !== 'string' || !CLIENT_LOG_LEVELS.has(level)) {
+    return res.status(400).json({ error: 'Invalid log level' });
+  }
+  const meta = {
+    ip: req.ip || 'unknown',
+    ua: String(req.headers['user-agent'] || '').slice(0, 300),
+  };
+
+  logger.log({
+    level,
+    message: String(message).slice(0, CLIENT_LOG_MESSAGE_MAX),
+    stack: String(stack).slice(0, CLIENT_LOG_STACK_MAX),
+    source: 'client',
+    ...meta,
+  });
+  res.status(204).end();
+});
+
 app.use(express.json({ limit: '1mb' })); // Add this middleware to parse JSON bodies
 
 // --- Editable site copy ---
@@ -160,8 +208,23 @@ app.post('/api/admin/login', loginLimiter, (req, res) => {
 });
 
 // Serve static files from the 'uploads' directory with CORS headers for images
+// Unconverted originals under uploads/raw/ are never public. express.static
+// percent-decodes the path and resolves dot segments before it looks the file
+// up, so check the same decoded, normalised path it will use (/uploads/%72aw/x,
+// /uploads//raw/x and /uploads/a/../raw/x are all raw/x on disk).
+function isRawUploadPath(reqPath) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(reqPath);
+  } catch {
+    return true; // malformed encoding: refuse rather than guess
+  }
+  const normalized = path.posix.normalize(decoded.replace(/\\/g, '/')).toLowerCase();
+  return normalized === '/raw' || normalized.startsWith('/raw/');
+}
+
 app.use('/uploads', (req, res, next) => {
-  if (req.path.startsWith('/raw/')) {
+  if (isRawUploadPath(req.path)) {
     return res.status(403).end();
   }
   const allowedOrigins = [
@@ -1404,22 +1467,6 @@ app.get('/api/analytics', requireAdmin, async (req, res) => {
     logger.error('Error fetching analytics', { err: err.message });
     res.status(500).json({ error: 'Server error' });
   }
-});
-
-// Endpoint to receive client-side logs
-app.post('/api/client-logs', (req, res) => {
-  if (!req.body || typeof req.body !== 'object') {
-    return res.status(400).json({ error: 'Invalid log payload' });
-  }
-
-  const { level = 'info', message = '', stack = '' } = req.body;
-  const meta = {
-    ip: req.ip || req.headers['x-forwarded-for'] || 'unknown',
-    ua: req.headers['user-agent'] || '',
-  };
-
-  logger.log({ level, message, stack, ...meta });
-  res.status(204).end();
 });
 
 // Multer/validation error handler (must be after routes)
