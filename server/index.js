@@ -14,6 +14,7 @@ const logger = require('./logger'); // centralized winston logger
 const geoip = require('geoip-lite');
 const morgan = require('morgan');
 const crypto = require('crypto');
+const { isRawUploadPath, resolveInside } = require('./uploadPaths');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -207,22 +208,9 @@ app.post('/api/admin/login', loginLimiter, (req, res) => {
   res.json({ token });
 });
 
-// Serve static files from the 'uploads' directory with CORS headers for images
-// Unconverted originals under uploads/raw/ are never public. express.static
-// percent-decodes the path and resolves dot segments before it looks the file
-// up, so check the same decoded, normalised path it will use (/uploads/%72aw/x,
-// /uploads//raw/x and /uploads/a/../raw/x are all raw/x on disk).
-function isRawUploadPath(reqPath) {
-  let decoded;
-  try {
-    decoded = decodeURIComponent(reqPath);
-  } catch {
-    return true; // malformed encoding: refuse rather than guess
-  }
-  const normalized = path.posix.normalize(decoded.replace(/\\/g, '/')).toLowerCase();
-  return normalized === '/raw' || normalized.startsWith('/raw/');
-}
-
+// Serve static files from the 'uploads' directory with CORS headers for images.
+// Unconverted originals under uploads/raw/ are never public; isRawUploadPath
+// checks the decoded, normalised path that express.static will actually open.
 app.use('/uploads', (req, res, next) => {
   if (isRawUploadPath(req.path)) {
     return res.status(403).end();
@@ -331,6 +319,7 @@ const uploadProjectMedia = multer({
 });
 
 // Chunked video upload — each chunk stored in /tmp/video-chunks/<uploadId>/
+const CHUNKS_ROOT = path.join('/tmp', 'video-chunks');
 const UPLOAD_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const chunkStorage = multer.diskStorage({
   destination: function (req, file, cb) {
@@ -338,7 +327,8 @@ const chunkStorage = multer.diskStorage({
     if (!uploadId || !UPLOAD_ID_RE.test(uploadId)) {
       return cb(new Error('Invalid uploadId'));
     }
-    const dir = path.join('/tmp', 'video-chunks', uploadId);
+    const dir = resolveInside(CHUNKS_ROOT, uploadId);
+    if (!dir) return cb(new Error('Invalid uploadId'));
     fs.mkdirSync(dir, { recursive: true });
     cb(null, dir);
   },
@@ -450,7 +440,11 @@ app.post('/api/upload/video/assemble', requireAdmin, async (req, res) => {
     return res.status(400).json({ error: 'Invalid video extension' });
   }
 
-  const chunkDir = path.join('/tmp', 'video-chunks', uploadId);
+  // uploadId is a validated UUID; resolveInside is the belt to that brace.
+  const chunkDir = resolveInside(CHUNKS_ROOT, uploadId);
+  if (!chunkDir) {
+    return res.status(400).json({ error: 'Invalid uploadId' });
+  }
   const finalFilename = `video-${Date.now()}${ext}`;
   fs.mkdirSync(videosDir, { recursive: true });
   const finalPath = path.join(videosDir, finalFilename);
@@ -607,9 +601,8 @@ const uploadsDirAbs = path.resolve(__dirname, 'uploads');
 const deleteUploadByUrl = (fileUrl) => {
   if (!fileUrl) return;
   try {
-    const filename = path.basename(new URL(fileUrl).pathname);
-    const filePath = path.join(uploadsDirAbs, filename);
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    const filePath = resolveInside(uploadsDirAbs, path.basename(new URL(fileUrl).pathname));
+    if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
   } catch (e) {
     logger.warn('Failed to delete upload file', { url: fileUrl, err: e.message });
   }
@@ -622,8 +615,8 @@ const deletePhotoFiles = (photo) => {
   deleteUploadByUrl(photo.display_url);
   if (photo.storage_key) {
     // storage_key may sit under uploads/raw/, so resolve and bounds-check it.
-    const storagePath = path.resolve(uploadsDirAbs, photo.storage_key);
-    if (storagePath.startsWith(uploadsDirAbs + path.sep)) {
+    const storagePath = resolveInside(uploadsDirAbs, photo.storage_key);
+    if (storagePath) {
       try {
         if (fs.existsSync(storagePath)) fs.unlinkSync(storagePath);
       } catch (e) {
@@ -1353,9 +1346,8 @@ app.delete('/api/projects/:id', requireAdmin, async (req, res) => {
     // Clean up video file if present
     if (project.video_url) {
       try {
-        const videoFilename = path.basename(new URL(project.video_url).pathname);
-        const videoPath = path.join(videosDir, videoFilename);
-        if (fs.existsSync(videoPath)) fs.unlinkSync(videoPath);
+        const videoPath = resolveInside(videosDir, path.basename(new URL(project.video_url).pathname));
+        if (videoPath && fs.existsSync(videoPath)) fs.unlinkSync(videoPath);
       } catch (e) {
         console.warn('Failed to delete video file for project', e);
       }
