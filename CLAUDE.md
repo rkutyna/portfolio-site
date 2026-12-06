@@ -77,8 +77,13 @@ All services are orchestrated via `docker-compose.yml` in the repo root.
 # Copy and configure env vars first
 cp .env.example .env  # or create .env manually (see README)
 
-# Build and start all services
-docker-compose up --build -d
+# The two volumes are declared external (they predate compose's labels on
+# rk-minipc), so a fresh machine creates them once:
+docker volume create portfolio-site_postgres_data
+docker volume create portfolio-site_server_uploads
+
+# Build and start all services (--pull picks up base-image fixes)
+docker compose build --pull && docker compose up -d
 
 # View logs
 docker-compose logs -f server
@@ -103,9 +108,21 @@ npm run lint     # ESLint
 
 ```bash
 cd server
-npm install
+npm ci
+npm test         # node:test, no database needed (server/test/)
 node index.js    # starts on port 3001; requires DB env vars
 ```
+
+### Images
+
+All three Dockerfiles install with `npm ci` (so the image matches the
+lockfile, which therefore must stay in sync with `package.json`), run
+`apk upgrade`, and then delete npm, npx, corepack and yarn from the runtime
+image: nothing runs them there, and npm's bundled dependencies are what image
+scanners flag. The client starts with `node node_modules/next/dist/bin/next
+start` for the same reason. Do not add a runtime `npm` call. The worker's
+Dockerfile refuses LibRaw below 0.22.2 and perl below 5.42.3, the first
+releases without known code-execution bugs on crafted files.
 
 ## Dependency updates
 
@@ -140,9 +157,47 @@ ADMIN_SECRET_KEY=<your-secret>
 JWT_SECRET=<your-jwt-secret>
 REVALIDATE_SECRET=<openssl rand -hex 32>
 PORTFOLIO_DB_USER=myuser
-PORTFOLIO_DB_PASSWORD=password
+PORTFOLIO_DB_PASSWORD=<openssl rand -hex 32>
 PORTFOLIO_DB_NAME=portfolio_db
 ```
+
+`PORTFOLIO_DB_PASSWORD` has no default: compose refuses to start without it.
+Postgres reads `POSTGRES_PASSWORD` only when it initialises an empty data
+volume, so on an existing database the value in `.env` must match the role's
+real password; changing `.env` alone breaks the server and worker.
+
+### Rotating the database password
+
+On rk-minipc, from the deploy directory (`~/github/portfolio-site`), as rkadmin
+(no sudo; the account is in the docker group):
+
+```bash
+cd ~/github/portfolio-site
+NEWPW=$(openssl rand -hex 32)      # hex: nothing to quote or escape
+# 1. Change the role's password. psql connects over the container's local
+#    socket (trusted), and the heredoc keeps the value off the process list.
+docker exec -i portfolio-postgres-db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<SQL
+ALTER ROLE CURRENT_USER PASSWORD '$NEWPW';
+SQL
+# 2. Store it in .env (replace the line, or add it if missing)
+if grep -q '^PORTFOLIO_DB_PASSWORD=' .env; then
+  sed -i "s|^PORTFOLIO_DB_PASSWORD=.*|PORTFOLIO_DB_PASSWORD=$NEWPW|" .env
+else
+  printf 'PORTFOLIO_DB_PASSWORD=%s\n' "$NEWPW" >> .env
+fi
+chmod 600 .env; unset NEWPW
+# 3. Recreate everything that reads it (db only gets the new env; its data and
+#    password are already updated). New DB connections fail between 1 and 3.
+docker compose up -d --no-build db server photo-worker
+# 4. Check
+docker compose ps
+docker logs --since 2m portfolio-api-server 2>&1 | grep -i 'password authentication' || echo 'no auth errors'
+docker logs --since 2m portfolio-photo-worker 2>&1 | grep -i 'password authentication' || echo 'no auth errors'
+curl -s -o /dev/null -w '%{http_code}\n' https://api.rogerkutyna.com/api/projects   # 200
+```
+
+To roll back, repeat with the old value. Backups taken with `docker exec ...
+pg_dump` use the local socket and are unaffected.
 
 `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_APP_URL` are baked into the client Docker image as build args — changing them requires a full image rebuild (`docker-compose up --build`).
 

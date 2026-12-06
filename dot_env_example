@@ -21,3 +21,9 @@ JWT_SECRET=your_random_jwt_secret_here
 # Shared by the API server and the Next.js client so admin writes can flush the
 # client's page cache. Generate with: openssl rand -hex 32
 REVALIDATE_SECRET=your_random_revalidate_secret_here
+# Postgres. The password has no default (compose refuses to start without it)
+# and only takes effect when the data volume is first created; to change it on
+# an existing database see "Rotating the database password" in CLAUDE.md.
+PORTFOLIO_DB_USER=myuser
+PORTFOLIO_DB_PASSWORD=
+PORTFOLIO_DB_NAME=portfolio_db
