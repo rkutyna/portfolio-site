@@ -1,48 +1,50 @@
 # Stage 1: Build the Next.js application
 FROM node:22-alpine AS builder
 
-# Set working directory
 WORKDIR /app
 
 # Declare the build-time argument that will be passed from docker-compose
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_APP_URL
 
-# Copy package.json and package-lock.json
+# Install exactly what package-lock.json pins (dev dependencies included, for
+# the build)
 COPY package*.json ./
+RUN npm ci
 
-# Install all dependencies (including dev dependencies for building)
-RUN npm install
-
-# Copy the rest of the application source code
 COPY . .
 
 # Set the environment variable for the build process
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL
 
-# Build the Next.js application for production
 RUN npm run build
 
 
 # Stage 2: Create the lean production image
 FROM node:22-alpine
 
-# Set working directory
+# Pick up Alpine fixes published since the base image was built.
+RUN apk upgrade --no-cache
+
 WORKDIR /app
 
-# Copy package.json and install *only* production dependencies
+# Production dependencies only, then remove the bundled package managers (npm,
+# npx, corepack, yarn): nothing runs them at runtime, and npm's own
+# dependencies are what image scanners flag. CMD runs next directly for the
+# same reason (it also gets SIGTERM itself instead of through npm).
 COPY --from=builder /app/package*.json ./
-RUN npm install --production
+RUN npm ci --omit=dev \
+ && npm cache clean --force \
+ && rm -rf /usr/local/lib/node_modules /opt/yarn-* \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
-# Copy the built application from the 'builder' stage
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
 
-# Expose the port the Next.js app runs on
 EXPOSE 3000
 
-# The command to start the production server
 RUN chown -R node:node /app
 USER node
-CMD ["npm", "start"]
+CMD ["node", "node_modules/next/dist/bin/next", "start"]

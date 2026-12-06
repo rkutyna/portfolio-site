@@ -1,26 +1,25 @@
-# 1. Start with a base image
-# We're using an official Node.js image. The 'alpine' version is very small and great for production.
 FROM node:22-alpine
 
-# 2. Set the working directory inside the container
-# All subsequent commands will be run from this path.
+# Pick up Alpine fixes published since the base image was built.
+RUN apk upgrade --no-cache
+
 WORKDIR /app
 
-# 3. Copy package files and install dependencies
-# We copy these first to leverage Docker's layer caching. If these files don't change,
-# Docker won't re-run the `npm install` step on subsequent builds, saving time.
+# Install exactly what package-lock.json pins, then remove the package managers
+# the base image bundles (npm, npx, corepack, yarn). Nothing runs them at
+# runtime, and npm's own dependencies (cross-spawn, tar, ...) are what image
+# scanners flag in these containers.
 COPY package*.json ./
-RUN npm install
+RUN npm ci --omit=dev \
+ && npm cache clean --force \
+ && rm -rf /usr/local/lib/node_modules /opt/yarn-* \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
-# 4. Copy the rest of the application source code
 COPY . .
 RUN mkdir -p uploads && chown -R node:node /app
 
-# 5. Expose the port the app runs on
-# This tells Docker that the container will listen on port 3001.
 EXPOSE 3001
 
-# 6. Define the command to run the application
-# This is the command that will be executed when the container starts.
 USER node
 CMD ["node", "index.js"]
