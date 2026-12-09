@@ -2,7 +2,7 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
-import { normalizeMarkdown } from "../../lib/markdown";
+import { normalizeMarkdown } from "@/lib/markdown";
 
 /**
  * Live Markdown preview for the admin editors. Uses the same plugins and

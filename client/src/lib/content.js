@@ -26,6 +26,10 @@ export const CONTENT_DEFAULTS = {
     "The fastest way to reach me is email. I'm always happy to talk about ML, engineering work, or birds.",
   resume_heading: 'Resume',
   footer_text: 'All rights reserved.',
+  cv_summary:
+    'I build practical systems that put machine learning to work: species classifiers, agentic workflows, and LLM products where the code owns the numbers.',
+  github_url: 'https://github.com/rkutyna',
+  linkedin_url: '',
 };
 
 // Grouping and labels for the admin editor. Order here is the order shown.
@@ -80,6 +84,16 @@ export const CONTENT_SECTIONS = [
     fields: [
       { key: 'contact_heading', label: 'Heading', type: 'text' },
       { key: 'contact_body', label: 'Body', type: 'textarea', rows: 4, markdown: true },
+    ],
+  },
+  {
+    id: 'cv',
+    label: 'Recruiter Page (/cv)',
+    description: 'The plain, fast text version of the site. Name, role and email come from the Home Hero section.',
+    fields: [
+      { key: 'cv_summary', label: 'One-line summary', type: 'textarea', rows: 3, hint: 'Shown under your name. Keep it to a sentence or two.' },
+      { key: 'github_url', label: 'GitHub URL', type: 'text' },
+      { key: 'linkedin_url', label: 'LinkedIn URL', type: 'text', hint: 'Optional. Leave blank to hide.' },
     ],
   },
   {

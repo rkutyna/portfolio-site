@@ -4,12 +4,12 @@
 import { useParams } from 'next/navigation';
 import { useState, useEffect } from 'react';
 import Image from 'next/image'; // Import the Next.js Image component
-import Carousel from '../../components/Carousel';
+import Carousel from '@/app/components/Carousel';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
-import { formatDateTime } from '../../../lib/dates';
-import { normalizeMarkdown } from '../../../lib/markdown';
+import { formatDateTime } from '@/lib/dates';
+import { normalizeMarkdown } from '@/lib/markdown';
 
 export default function BlogPage() {
   // The `useParams` hook returns an object containing the route's dynamic parameters.

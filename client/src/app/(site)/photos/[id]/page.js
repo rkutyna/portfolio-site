@@ -3,9 +3,9 @@
 import { useParams } from 'next/navigation';
 import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
-import Carousel from '../../components/Carousel';
-import { rowImages, formatBytes, downloadName } from '../../../lib/photos';
-import { formatDateTime } from '../../../lib/dates';
+import Carousel from '@/app/components/Carousel';
+import { rowImages, formatBytes, downloadName } from '@/lib/photos';
+import { formatDateTime } from '@/lib/dates';
 
 export default function PhotoDetailPage() {
   const params = useParams();

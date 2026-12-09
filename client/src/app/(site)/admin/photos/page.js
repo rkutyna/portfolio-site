@@ -4,7 +4,7 @@ import Image from "next/image";
 import { useAdminAuth, adminFetch, errorMessage } from "../useAdminAuth";
 import AdminShell from "../AdminShell";
 import Toast from "../Toast";
-import { groupImages, formatBytes } from "../../../lib/photos";
+import { groupImages, formatBytes } from "@/lib/photos";
 
 // Mirrors PHOTO_EXTS in server/index.js. Anything but JPEG is converted to
 // JPEG by the photo worker after upload.

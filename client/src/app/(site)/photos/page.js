@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from 'react';
-import Photos from '../components/Photos';
-import { CONTENT_DEFAULTS } from '../../lib/content';
+import Photos from '@/app/components/Photos';
+import { CONTENT_DEFAULTS } from '@/lib/content';
 
 export default function PhotosPage() {
   const [photos, setPhotos] = useState([]);

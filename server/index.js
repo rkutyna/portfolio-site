@@ -104,7 +104,14 @@ const CONTENT_DEFAULTS = {
   contact_body: "The fastest way to reach me is email. I'm always happy to talk about ML, engineering work, or birds.",
   resume_heading: 'Resume',
   footer_text: 'All rights reserved.',
+  cv_summary:
+    'I build practical systems that put machine learning to work: species classifiers, agentic workflows, and LLM products where the code owns the numbers.',
+  github_url: 'https://github.com/rkutyna',
+  linkedin_url: '',
 };
+
+// Recruiter-facing project summaries on /cv are a sentence or two.
+const SUMMARY_MAX_LEN = 600;
 
 const CONTENT_KEYS = new Set(Object.keys(CONTENT_DEFAULTS));
 const CONTENT_MAX_LEN = 20000;
@@ -872,6 +879,14 @@ const initDb = async () => {
       ALTER TABLE projects ADD COLUMN IF NOT EXISTS video_url TEXT;
     `);
 
+    // The /cv page lists projects with a short recruiter-facing summary
+    // (falling back to the description's opening when blank) and lets a
+    // project be left off it, e.g. a second write-up of the same project.
+    await pool.query(`
+      ALTER TABLE projects ADD COLUMN IF NOT EXISTS summary TEXT;
+      ALTER TABLE projects ADD COLUMN IF NOT EXISTS show_on_cv BOOLEAN NOT NULL DEFAULT true;
+    `);
+
 
 
     // Check if the blog table exists
@@ -1074,6 +1089,12 @@ app.post('/api/projects', requireAdmin, uploadLimiter, uploadProjectMedia.fields
   { name: 'video', maxCount: 1 },
 ]), async (req, res) => {
   const { title, description, project_url } = req.body;
+  const summary = typeof req.body.summary === 'string' ? req.body.summary.trim() : null;
+  if (summary && summary.length > SUMMARY_MAX_LEN) {
+    return res.status(400).json({ error: `Summary must be ${SUMMARY_MAX_LEN} characters or fewer` });
+  }
+  // Multipart fields arrive as strings; anything but an explicit "false" keeps the default.
+  const showOnCv = req.body.show_on_cv !== 'false';
   const imageFiles = (req.files && req.files['images']) || [];
   const videoFile = req.files && req.files['video'] && req.files['video'][0];
   const MAX_IMAGES = 10;
@@ -1096,8 +1117,8 @@ app.post('/api/projects', requireAdmin, uploadLimiter, uploadProjectMedia.fields
   try {
     await client.query('BEGIN');
     const insertProject = await client.query(
-      'INSERT INTO projects (title, description, image_url, project_url, video_url) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-      [title, description, firstImage, project_url, videoUrl]
+      'INSERT INTO projects (title, description, image_url, project_url, video_url, summary, show_on_cv) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *',
+      [title, description, firstImage, project_url, videoUrl, summary || null, showOnCv]
     );
     const project = insertProject.rows[0];
 
@@ -1219,7 +1240,14 @@ app.get('/api/blogs/:id', async (req, res) => {
 app.put('/api/projects/:id', requireAdmin, async (req, res) => {
   const { id } = req.params;
   const { title, description, image_url, project_url } = req.body;
-  
+  // Unlike the other fields, an empty summary is meaningful (go back to the
+  // description fallback), so only a missing key leaves it unchanged.
+  const summary = typeof req.body.summary === 'string' ? req.body.summary.trim() : null;
+  if (summary && summary.length > SUMMARY_MAX_LEN) {
+    return res.status(400).json({ error: `Summary must be ${SUMMARY_MAX_LEN} characters or fewer` });
+  }
+  const showOnCv = typeof req.body.show_on_cv === 'boolean' ? req.body.show_on_cv : null;
+
   try {
     // First, check if the project exists
     const checkProject = await pool.query('SELECT * FROM projects WHERE id = $1', [id]);
@@ -1233,10 +1261,12 @@ app.put('/api/projects/:id', requireAdmin, async (req, res) => {
        SET title = COALESCE($1, title),
            description = COALESCE($2, description),
            image_url = COALESCE($3, image_url),
-           project_url = COALESCE($4, project_url)
-       WHERE id = $5
+           project_url = COALESCE($4, project_url),
+           summary = CASE WHEN $5::text IS NULL THEN summary ELSE NULLIF($5::text, '') END,
+           show_on_cv = COALESCE($6::boolean, show_on_cv)
+       WHERE id = $7
        RETURNING *`,
-      [title, description, image_url, project_url, id]
+      [title, description, image_url, project_url, summary, showOnCv, id]
     );
 
     res.json(result.rows[0]);
