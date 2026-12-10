@@ -3,7 +3,7 @@ import { useEffect, useState, useMemo, useCallback } from "react";
 import { useAdminAuth, adminFetch, errorMessage } from "../useAdminAuth";
 import AdminShell from "../AdminShell";
 import Toast from "../Toast";
-import { CONTENT_SECTIONS, CONTENT_DEFAULTS } from "../../../lib/content";
+import { CONTENT_SECTIONS, CONTENT_DEFAULTS } from "@/lib/content";
 
 /**
  * Editor for every piece of copy on the site.

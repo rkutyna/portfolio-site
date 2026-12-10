@@ -62,7 +62,7 @@ All services are orchestrated via `docker-compose.yml` in the repo root.
 
 ### Database tables
 
-- `projects` - portfolio projects, with `project_images` for multi-image support
+- `projects` - portfolio projects, with `project_images` for multi-image support. `summary` (optional, ≤600 chars) is the recruiter blurb on `/cv`, which falls back to the description's opening sentences (`client/src/lib/summary.js`) when blank; `show_on_cv` (default true) leaves a project off `/cv`. `PUT` treats a missing `summary` key as unchanged and an empty string as "clear it"
 - `blogs` - blog posts, with `blog_images` for multi-image support. `PUT /api/blogs/:id` stamps `date = NOW()`, so an edit moves the post to the top; the admin only sends it when the title or text changed
 - Image order is `position` in `project_images`/`blog_images`; the first image is the cover and is mirrored into the parent's `image_url`
 - `photos` - photo gallery; `image_url IS NULL` means conversion is pending (or failed, if `conversion_failed`); `thumb_url IS NULL` means derivatives are pending; `storage_key` is the relative path within `/uploads/`; `upload_group_id` groups photos uploaded together
@@ -217,6 +217,14 @@ Originals average ~10 MB; thumbnails average ~29 KB. Rendering originals directl
 
 ## Client Page Structure
 
+Pages live in two places under `client/src/app/`:
+
+- `(site)/` — a route group (no URL segment) holding every classic page. Its `layout.js` adds the header, footer and dark theme. Imports that leave the group use the `@/` alias (`@/lib/...`, `@/app/components/...`).
+- `cv/` — the recruiter page, with its own `layout.js` (Newsreader / IBM Plex fonts, light palette with a dark variant) and no header. The root `layout.js` is bare (html, body, logger) so each area brings its own look; `not-found.js` and `error.js` render under the root alone.
+
+Routes:
+
+- `/cv` — recruiter page: name, role, `cv_summary`, links (email, résumé, GitHub, LinkedIn when set), projects with `show_on_cv` and their summaries, blog list, About, Contact. Plain server-rendered text, printable
 - `/` — home page: Hero, About, Projects, Blogs, Contact, latest-photos teaser (server-rendered)
 - `/projects/[id]` — individual project detail
 - `/blogs/[id]` — individual blog post (renders Markdown via `react-markdown` + `remark-gfm`)

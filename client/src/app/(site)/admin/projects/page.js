@@ -6,18 +6,44 @@ import AdminShell from "../AdminShell";
 import { MarkdownEditor } from "../MarkdownPreview";
 import ImageOrder, { moveItem } from "../ImageOrder";
 
+const SUMMARY_MAX = 600;
+
+// The two fields that feed the recruiter page (/cv): a short summary, and
+// whether the project appears there at all.
+function CvFields({ value, onChange }) {
+  return (
+    <div className="space-y-2">
+      <label className="block text-sm text-slate-300">
+        Recruiter summary for /cv (optional)
+        <textarea
+          className="mt-1 w-full px-3 py-2 bg-white/10 border border-white/20 rounded text-sky-100 placeholder-slate-300/70 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
+          rows={2}
+          maxLength={SUMMARY_MAX}
+          placeholder="One or two sentences. Left blank, /cv uses the opening of the description."
+          value={value.summary}
+          onChange={e => onChange({ summary: e.target.value })}
+        />
+      </label>
+      <label className="flex items-center gap-2 text-sm text-slate-300">
+        <input type="checkbox" checked={value.show_on_cv} onChange={e => onChange({ show_on_cv: e.target.checked })} />
+        Show on the recruiter page (/cv)
+      </label>
+    </div>
+  );
+}
+
 export default function AdminProjects() {
   const verified = useAdminAuth();
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [form, setForm] = useState({ title: "", description: "", project_url: "", images: [], video: null });
+  const [form, setForm] = useState({ title: "", description: "", project_url: "", summary: "", show_on_cv: true, images: [], video: null });
   const [previewUrls, setPreviewUrls] = useState([]);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [videoUploadProgress, setVideoUploadProgress] = useState(null); // { current, total, stage }
   const [editId, setEditId] = useState(null);
-  const [editForm, setEditForm] = useState({ title: "", description: "", project_url: "", images: [] });
+  const [editForm, setEditForm] = useState({ title: "", description: "", project_url: "", summary: "", show_on_cv: true, images: [] });
   const [editOriginalImages, setEditOriginalImages] = useState([]);
 
 
@@ -122,6 +148,8 @@ export default function AdminProjects() {
       formData.append("title", form.title);
       formData.append("description", form.description);
       formData.append("project_url", form.project_url);
+      formData.append("summary", form.summary);
+      formData.append("show_on_cv", String(form.show_on_cv));
       if (form.images && form.images.length) {
         form.images.forEach(file => formData.append("images", file));
       }
@@ -137,7 +165,7 @@ export default function AdminProjects() {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error || "Failed to create project");
       }
-      setForm({ title: "", description: "", project_url: "", images: [], video: null });
+      setForm({ title: "", description: "", project_url: "", summary: "", show_on_cv: true, images: [], video: null });
       fetchProjects();
     } catch (err) {
       setError(err.message);
@@ -167,6 +195,8 @@ export default function AdminProjects() {
       title: project.title,
       description: project.description,
       project_url: project.project_url || "",
+      summary: project.summary || "",
+      show_on_cv: project.show_on_cv !== false,
       images: project.images || [],
     });
     setEditOriginalImages(project.images || []);
@@ -187,6 +217,8 @@ export default function AdminProjects() {
           title: editForm.title,
           description: editForm.description,
           project_url: editForm.project_url,
+          summary: editForm.summary,
+          show_on_cv: editForm.show_on_cv,
         }),
       });
       if (!res.ok) throw new Error("Failed to update project");
@@ -241,6 +273,9 @@ export default function AdminProjects() {
             value={form.project_url}
             onChange={e => setForm(f => ({ ...f, project_url: e.target.value }))}
           />
+        </div>
+        <div className="mb-4">
+          <CvFields value={form} onChange={patch => setForm(f => ({ ...f, ...patch }))} />
         </div>
         <div className="mb-4">
           <label className="block text-sm text-slate-300 mb-1">Images (JPEG, up to 10)</label>
@@ -325,6 +360,7 @@ export default function AdminProjects() {
                       value={editForm.project_url}
                       onChange={e => setEditForm(f => ({ ...f, project_url: e.target.value }))}
                     />
+                    <CvFields value={editForm} onChange={patch => setEditForm(f => ({ ...f, ...patch }))} />
                     <ImageOrder
                       images={editForm.images}
                       onMove={(from, to) => setEditForm(f => ({ ...f, images: moveItem(f.images, from, to) }))}
@@ -338,6 +374,9 @@ export default function AdminProjects() {
                   <div>
                     <div className="font-bold text-lg text-sky-100">{project.title}</div>
                     <div className="text-slate-300 mb-1 line-clamp-2 text-sm">{project.description}</div>
+                    {project.show_on_cv === false && (
+                      <span className="inline-block text-xs text-slate-300 bg-white/10 border border-white/20 rounded px-2 py-0.5 mb-1 mr-1">Hidden from /cv</span>
+                    )}
                     {project.video_url && (
                       <span className="inline-block text-xs text-violet-300 bg-violet-500/20 border border-violet-400/20 rounded px-2 py-0.5 mb-1">Has video</span>
                     )}

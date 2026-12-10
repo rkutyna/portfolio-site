@@ -5,7 +5,7 @@ import AdminShell from "../AdminShell";
 import Toast from "../Toast";
 import { MarkdownEditor } from "../MarkdownPreview";
 import ImageOrder, { moveItem } from "../ImageOrder";
-import { formatDate } from '../../../lib/dates';
+import { formatDate } from '@/lib/dates';
 
 const EMPTY = { title: "", content: "", images: [] };
 

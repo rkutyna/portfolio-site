@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { getContent } from "../../lib/content";
+import { getContent } from "@/lib/content";
 
 // Server-side fetches go to the API container directly; the URLs it returns are
 // still public ones, built from API_SERVER_URL.

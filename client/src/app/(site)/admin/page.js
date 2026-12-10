@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useAdminAuth, adminFetch, errorMessage } from "./useAdminAuth";
 import AdminShell from "./AdminShell";
 import Toast from "./Toast";
-import { formatDateTime } from '../../lib/dates';
+import { formatDateTime } from '@/lib/dates';
 
 const SECTIONS = [
   { href: "/admin/content", label: "Site Text", description: "Headings, hero, about, contact, footer.", icon: "📝" },
