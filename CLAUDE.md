@@ -339,7 +339,7 @@ The hour is only a backstop. Freshness comes from three hooks:
    is listening. `next build` prerenders the home page with whatever the API
    returned at build time — empty lists when the builder cannot reach it — and
    without the flush that snapshot would be served for an hour after a deploy.
-3. **Failed fetches throw.** `getList()` in `app/page.js` throws at runtime
+3. **Failed fetches throw.** `getList()` in `client/src/lib/api.js` throws at runtime
    instead of returning `[]`, so a regeneration during an API outage keeps the
    last good page rather than caching an empty one. (At build time it returns
    `[]` so the build never fails.) With nothing cached and the API down, the
@@ -347,6 +347,15 @@ The hour is only a backstop. Freshness comes from three hooks:
 
 `REVALIDATE_SECRET` must be set in `.env` for both hooks 1 and 2; without it,
 pages only refresh on the hourly backstop.
+
+The client container's root filesystem is read-only, so the cache lives in two
+tmpfs mounts declared in `docker-compose.yml`: `/app/.next/cache` (fetch cache
+and optimized images, 256 MB) and `/app/.next/server/route-cache` (rendered
+pages, 64 MB). Both start empty on every restart. Without them every cache
+write fails with `EROFS`/`ENOENT` in the logs and pages and images are
+re-rendered on each request. A Next upgrade that writes somewhere new under
+`.next` needs another mount, so after upgrading check the client logs for
+"Failed to update prerender cache".
 
 Dates are formatted through `client/src/lib/dates.js`, which pins the time zone.
 Formatting with the host's zone made the server (UTC) and the browser disagree

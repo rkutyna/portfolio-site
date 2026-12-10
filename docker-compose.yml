@@ -81,6 +81,14 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+      # Next writes its runtime caches here: fetch results and optimized
+      # images under .next/cache, revalidated pages under
+      # .next/server/route-cache. Without these the read-only root makes every
+      # write fail (log spam, and pages and images re-rendered on every hit).
+      # In memory, so they start empty after each restart; capped so the
+      # image cache can't grow without bound.
+      - /app/.next/cache:uid=1000,gid=1000,mode=0755,size=256m
+      - /app/.next/server/route-cache:uid=1000,gid=1000,mode=0755,size=64m
 
   photo-worker:
     build: ./worker
