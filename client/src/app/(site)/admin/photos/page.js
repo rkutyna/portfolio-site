@@ -5,6 +5,7 @@ import { useAdminAuth, adminFetch, errorMessage } from "../useAdminAuth";
 import AdminShell from "../AdminShell";
 import Toast from "../Toast";
 import { groupImages, formatBytes } from "@/lib/photos";
+import { FIELD_BIRDS, birdName } from "../fieldBirds";
 
 // Mirrors PHOTO_EXTS in server/index.js. Anything but JPEG is converted to
 // JPEG by the photo worker after upload.
@@ -44,6 +45,18 @@ export default function AdminPhotosPage() {
   const [editId, setEditId] = useState(null);
   const [editForm, setEditForm] = useState({ title: "", caption: "", groupId: null });
   const [dragging, setDragging] = useState(false);
+  // Field-trip prints: one photo per bird, from GET /api/field-trip/prints.
+  const [prints, setPrints] = useState([]);
+  const [savingBird, setSavingBird] = useState(null);
+
+  const fetchPrints = useCallback(async () => {
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/field-trip/prints`);
+      if (res.ok) setPrints(await res.json());
+    } catch {
+      // The panel just shows no prints; the gallery itself still works.
+    }
+  }, []);
 
   const fetchPhotos = useCallback(async () => {
     setLoading(true);
@@ -56,7 +69,8 @@ export default function AdminPhotosPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+    fetchPrints();
+  }, [fetchPrints]);
 
   useEffect(() => {
     if (verified) fetchPhotos();
@@ -177,6 +191,31 @@ export default function AdminPhotosPage() {
     }
   };
 
+  // Make one photo a bird's print (or clear it). The API takes the bird off
+  // whichever photo had it, so only the lists need refreshing.
+  const setFieldBird = async (photoId, bird) => {
+    setSavingBird(photoId);
+    try {
+      const res = await adminFetch(`/photos/${photoId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ field_bird: bird }),
+      });
+      if (!res.ok) throw new Error(await errorMessage(res, "Failed to set the field trip bird"));
+      setToast({
+        tone: "success",
+        message: bird ? `This photo is now the ${birdName(bird)} print.` : "Field trip bird cleared.",
+      });
+      fetchPhotos();
+    } catch (err) {
+      setToast({ tone: "error", message: err.message });
+    } finally {
+      setSavingBird(null);
+    }
+  };
+
+  const printFor = (key) => prints.find((p) => p.bird === key);
+
   if (!verified) return null;
 
   return (
@@ -294,6 +333,33 @@ export default function AdminPhotosPage() {
         </div>
       </form>
 
+      <section className="rounded-xl border border-white/10 bg-white/10 backdrop-blur-xl p-6 shadow-sm mb-10">
+        <h2 className="text-xl font-semibold text-sky-100">Field trip prints</h2>
+        <p className="text-sm text-slate-400 mt-1 mb-4">
+          Each bird on the home page has one print. To choose it, open a set with Edit and pick the bird under a photo.
+        </p>
+        <div className="grid gap-3 grid-cols-2 sm:grid-cols-4 lg:grid-cols-7">
+          {FIELD_BIRDS.map((b) => {
+            const print = printFor(b.key);
+            return (
+              <div key={b.key} className="rounded-lg border border-white/10 bg-white/5 overflow-hidden">
+                <div className="relative h-20 bg-white/5">
+                  {print ? (
+                    <Image src={print.thumb_url} alt={print.title || b.name} fill className="object-cover" sizes="160px" unoptimized />
+                  ) : (
+                    <div className="grid h-full place-items-center text-[11px] text-slate-500">No print yet</div>
+                  )}
+                </div>
+                <div className="px-2 py-1.5">
+                  <div className="text-xs font-medium text-sky-100 truncate">{b.name}</div>
+                  <div className="text-[11px] text-slate-400 truncate">{print ? print.title || "Untitled" : "—"}</div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       <h2 className="text-xl font-semibold mb-4 text-sky-100">
         Published sets {photos.length ? <span className="text-slate-500 text-base">({photos.length})</span> : null}
       </h2>
@@ -310,6 +376,9 @@ export default function AdminPhotosPage() {
             const images = groupImages(photo);
             const pending = Number(photo.pending_count || 0);
             const failed = Number(photo.failed_count || 0);
+            const photoIds = photo.photo_ids || [];
+            const fieldBirds = photo.field_birds || [];
+            const setBirds = fieldBirds.filter(Boolean);
             return (
               <div key={photo.id} className="rounded-xl border border-white/10 bg-white/10 backdrop-blur-xl overflow-hidden flex flex-col">
                 <div className="relative h-40 bg-white/5">
@@ -319,6 +388,11 @@ export default function AdminPhotosPage() {
                     <div className="grid h-full place-items-center text-slate-500 text-sm">
                       {pending > 0 ? "Processing…" : failed > 0 ? "Couldn't convert" : "No images"}
                     </div>
+                  )}
+                  {setBirds.length > 0 && (
+                    <span className="absolute top-2 left-2 rounded-full bg-emerald-900/70 border border-emerald-400/30 px-2 py-0.5 text-[11px] text-emerald-100 backdrop-blur">
+                      Print: {setBirds.map((k) => birdName(k) || k).join(", ")}
+                    </span>
                   )}
                   <span className="absolute bottom-2 right-2 rounded-full bg-slate-900/70 border border-white/10 px-2 py-0.5 text-[11px] text-sky-100 backdrop-blur">
                     {images.length} image{images.length === 1 ? "" : "s"}
@@ -344,6 +418,38 @@ export default function AdminPhotosPage() {
                         onChange={(e) => setEditForm((f) => ({ ...f, caption: e.target.value }))}
                       />
                       <p className="text-[11px] text-slate-500">Applies to all {images.length} photos in this set.</p>
+                      {images.length > 0 && photoIds.length === images.length && (
+                        <div className="pt-1">
+                          <div className="text-xs text-slate-300 mb-1">Field trip print (saves immediately)</div>
+                          <div className="grid grid-cols-3 gap-2">
+                            {images.map((img, i) => (
+                              <div key={photoIds[i]} className="space-y-1">
+                                <div className={`relative h-14 rounded overflow-hidden border ${fieldBirds[i] ? "border-emerald-400/60" : "border-white/10"}`}>
+                                  <Image src={img.thumb} alt="" fill className="object-cover" sizes="120px" unoptimized />
+                                </div>
+                                <select
+                                  aria-label={`Field trip bird for photo ${i + 1}`}
+                                  className="w-full rounded border border-white/15 bg-white/5 px-1 py-0.5 text-[11px] text-sky-100 focus:outline-none focus:ring-2 focus:ring-sky-400/50 disabled:opacity-40"
+                                  value={fieldBirds[i] || ""}
+                                  disabled={savingBird !== null}
+                                  onChange={(e) => setFieldBird(photoIds[i], e.target.value)}
+                                >
+                                  <option value="" className="bg-slate-900">No bird</option>
+                                  {FIELD_BIRDS.map((b) => {
+                                    const current = printFor(b.key);
+                                    const elsewhere = current && current.photo_id !== photoIds[i];
+                                    return (
+                                      <option key={b.key} value={b.key} className="bg-slate-900">
+                                        {b.name}{elsewhere ? " (replaces its print)" : ""}
+                                      </option>
+                                    );
+                                  })}
+                                </select>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       <div className="flex gap-2 pt-1">
                         <button type="submit" disabled={isSubmitting} className="rounded-lg bg-emerald-600/80 px-3 py-1.5 text-sm text-white hover:bg-emerald-500/80 disabled:opacity-40">
                           Save

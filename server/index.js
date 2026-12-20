@@ -15,9 +15,22 @@ const geoip = require('geoip-lite');
 const morgan = require('morgan');
 const crypto = require('crypto');
 const { isRawUploadPath, resolveInside } = require('./uploadPaths');
+const {
+  FIELD_BIRDS,
+  PROJECT_BIRDS,
+  parseFieldBird,
+  parseHighlights,
+  sanitizeBooksExport,
+  sanitizeCoverCredits,
+  coverUrl,
+} = require('./fieldTrip');
 
 const app = express();
 app.set('trust proxy', 1);
+
+// Every :id in the API is a numeric row id. Without this check a value like
+// "abc" reached Postgres and came back as a 500.
+app.param('id', (req, res, next, id) => (/^\d{1,10}$/.test(id) ? next() : res.status(400).json({ error: 'Invalid id' })));
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors({
   origin: [
@@ -238,11 +251,18 @@ app.use('/uploads', (req, res, next) => {
 }, express.static(path.join(__dirname, 'uploads'), {
   // Upload filenames embed a timestamp and are never rewritten in place, so the
   // bytes at a given URL never change. The one exception is resume.pdf, which is
-  // overwritten on re-upload and is served through /api/resume anyway.
+  // overwritten on re-upload and is served through /api/resume anyway. The
+  // books export's JSON files are rewritten by scripts/publish-books.sh; book
+  // covers are too, but their URLs carry ?v=<mtime> (see GET /api/books).
   maxAge: '365d',
   immutable: true,
+  // Explicit, because the default only hides a dot in the last path segment:
+  // this also keeps staging directories such as books/.incoming/ private.
+  dotfiles: 'ignore',
   setHeaders: (res, filePath) => {
-    if (path.basename(filePath) === 'resume.pdf') {
+    const name = path.basename(filePath);
+    const inBooks = path.basename(path.dirname(filePath)) === 'books';
+    if (name === 'resume.pdf' || (inBooks && name.endsWith('.json'))) {
       res.setHeader('Cache-Control', 'public, max-age=300');
     }
   },
@@ -664,6 +684,16 @@ app.get('/api/photos', async (req, res) => {
             FILTER (WHERE image_url IS NOT NULL),
           ARRAY[]::bigint[]
         ) AS image_bytes,
+        -- Per-image ids and field-trip birds, aligned with image_urls, so the
+        -- admin can pick an individual photo as a bird's print.
+        COALESCE(
+          array_agg(id ORDER BY created_at ASC, id ASC) FILTER (WHERE image_url IS NOT NULL),
+          ARRAY[]::integer[]
+        ) AS photo_ids,
+        COALESCE(
+          array_agg(field_bird ORDER BY created_at ASC, id ASC) FILTER (WHERE image_url IS NOT NULL),
+          ARRAY[]::text[]
+        ) AS field_birds,
         COUNT(*) FILTER (WHERE image_url IS NULL AND NOT conversion_failed) AS pending_count,
         COUNT(*) FILTER (WHERE image_url IS NULL AND conversion_failed) AS failed_count,
         MIN(created_at) AS created_at
@@ -754,27 +784,129 @@ app.get('/api/photos/:id', async (req, res) => {
   }
 });
 
-// Update photo metadata (title/caption)
+// Update photo metadata (title/caption) and its field-trip bird. `field_bird`
+// makes this photo that bird's print: a missing key leaves it unchanged, ''
+// or null clears it, and setting it takes the bird off any other photo in the
+// same transaction (one print per bird).
 app.put('/api/photos/:id', requireAdmin, async (req, res) => {
   const { id } = req.params;
   const { title = null, caption = null } = req.body || {};
+  const bird = parseFieldBird((req.body || {}).field_bird);
+  if (!bird.ok) return res.status(400).json({ error: bird.error });
+
+  const client = await pool.connect();
   try {
-    // ensure exists
-    const check = await pool.query('SELECT * FROM photos WHERE id = $1', [id]);
-    if (check.rows.length === 0) return res.status(404).send('Photo not found');
-    const result = await pool.query(
+    await client.query('BEGIN');
+    const check = await client.query('SELECT id FROM photos WHERE id = $1 FOR UPDATE', [id]);
+    if (check.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).send('Photo not found');
+    }
+    if (bird.value) {
+      await client.query('UPDATE photos SET field_bird = NULL WHERE field_bird = $1 AND id <> $2', [bird.value, id]);
+    }
+    const result = await client.query(
       `UPDATE photos
        SET title = COALESCE($1, title),
-           caption = COALESCE($2, caption)
-       WHERE id = $3
+           caption = COALESCE($2, caption),
+           field_bird = CASE WHEN $3::boolean THEN $4::text ELSE field_bird END
+       WHERE id = $5
        RETURNING *`,
-      [title, caption, id]
+      [title, caption, bird.provided, bird.value ?? null, id]
     );
+    await client.query('COMMIT');
     res.json(result.rows[0]);
   } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'That bird was just given another print. Reload and try again.' });
+    }
     console.error('Error executing query', err.stack);
     res.status(500).send('Server Error');
+  } finally {
+    client.release();
   }
+});
+
+// --- Field trip ---
+// One entry per bird that has a print, in the scene's bird order. Derivatives
+// fall back to the original exactly as GET /api/photos does; a photo still
+// waiting for conversion has no image yet and is left out.
+app.get('/api/field-trip/prints', async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT field_bird AS bird,
+              id AS photo_id,
+              title,
+              caption,
+              created_at,
+              COALESCE(thumb_url, image_url) AS thumb_url,
+              COALESCE(display_url, image_url) AS display_url,
+              image_url,
+              width,
+              height
+         FROM photos
+        WHERE field_bird = ANY($1::text[]) AND image_url IS NOT NULL
+        ORDER BY array_position($1::text[], field_bird)`,
+      [FIELD_BIRDS]
+    );
+    res.json(rows);
+  } catch (err) {
+    logger.error('Error reading field trip prints', { err: err.message });
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Roger's recently finished Kobo books, published by scripts/publish-books.sh
+// into uploads/books/: books.json (the export), covers.json (id -> Open Library
+// credit) and covers/<id>.jpg. Both JSON files are parsed and sanitised once
+// per change (keyed by mtime and size); cover files are checked per request so
+// a cover that appears or changes is picked up without touching books.json.
+const booksDir = path.join(uploadsRoot, 'books');
+const booksCache = new Map(); // file name -> { key, value }
+
+const readBooksJson = (name, sanitize, empty) => {
+  const file = path.join(booksDir, name);
+  let stat;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    booksCache.delete(name);
+    return empty();
+  }
+  const key = `${stat.mtimeMs}:${stat.size}`;
+  const cached = booksCache.get(name);
+  if (cached && cached.key === key) return cached.value;
+  let value;
+  try {
+    value = sanitize(JSON.parse(fs.readFileSync(file, 'utf8')));
+  } catch (err) {
+    logger.warn('Could not read books export file', { name, err: err.message });
+    value = empty();
+  }
+  booksCache.set(name, { key, value });
+  return value;
+};
+
+app.get('/api/books', (req, res) => {
+  const baseUrl = process.env.API_SERVER_URL || `${req.protocol}://${req.get('host')}`;
+  const { updated, books } = readBooksJson('books.json', sanitizeBooksExport, () => ({ updated: null, books: [] }));
+  const credits = readBooksJson('covers.json', sanitizeCoverCredits, () => new Map());
+  const out = books.map((book) => {
+    let url = null;
+    const file = resolveInside(booksDir, 'covers', `${book.id}.jpg`);
+    if (file) {
+      try {
+        const stat = fs.statSync(file);
+        if (stat.isFile()) url = coverUrl(baseUrl, book.id, stat.mtimeMs);
+      } catch {
+        // no cover for this book
+      }
+    }
+    return { ...book, cover_url: url, cover_credit: url ? credits.get(book.id) || null : null };
+  });
+  res.set('Cache-Control', 'public, max-age=300');
+  res.json({ updated, books: out });
 });
 
 // Update title/caption for every photo in an upload group.
@@ -887,6 +1019,14 @@ const initDb = async () => {
       ALTER TABLE projects ADD COLUMN IF NOT EXISTS show_on_cv BOOLEAN NOT NULL DEFAULT true;
     `);
 
+    // Field trip home page: a project can be carried by one of the seven birds
+    // (at most one project per bird), with a few short highlight lines.
+    await pool.query(`
+      ALTER TABLE projects ADD COLUMN IF NOT EXISTS field_bird TEXT;
+      ALTER TABLE projects ADD COLUMN IF NOT EXISTS highlights TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS projects_field_bird_key ON projects(field_bird) WHERE field_bird IS NOT NULL;
+    `);
+
 
 
     // Check if the blog table exists
@@ -973,6 +1113,12 @@ const initDb = async () => {
 
     await pool.query(`
       CREATE INDEX IF NOT EXISTS photos_group_idx ON photos(upload_group_id);
+    `);
+
+    // Field trip home page: one photo per bird is that bird's "print".
+    await pool.query(`
+      ALTER TABLE photos ADD COLUMN IF NOT EXISTS field_bird TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS photos_field_bird_key ON photos(field_bird) WHERE field_bird IS NOT NULL;
     `);
 
     // Editable site copy: every string the admin can change lives here as a
@@ -1095,6 +1241,15 @@ app.post('/api/projects', requireAdmin, uploadLimiter, uploadProjectMedia.fields
   }
   // Multipart fields arrive as strings; anything but an explicit "false" keeps the default.
   const showOnCv = req.body.show_on_cv !== 'false';
+  const bird = parseFieldBird(req.body.field_bird, PROJECT_BIRDS);
+  const highlights = parseHighlights(req.body.highlights);
+  if (!bird.ok || !highlights.ok) {
+    // Validation failed after multer wrote the files; don't leave them behind.
+    for (const f of Object.values(req.files || {}).flat()) {
+      try { fs.unlinkSync(f.path); } catch {}
+    }
+    return res.status(400).json({ error: (bird.ok ? highlights : bird).error });
+  }
   const imageFiles = (req.files && req.files['images']) || [];
   const videoFile = req.files && req.files['video'] && req.files['video'][0];
   const MAX_IMAGES = 10;
@@ -1116,9 +1271,15 @@ app.post('/api/projects', requireAdmin, uploadLimiter, uploadProjectMedia.fields
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // A bird carries at most one project: take it off whichever had it.
+    if (bird.value) {
+      await client.query('UPDATE projects SET field_bird = NULL WHERE field_bird = $1', [bird.value]);
+    }
     const insertProject = await client.query(
-      'INSERT INTO projects (title, description, image_url, project_url, video_url, summary, show_on_cv) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *',
-      [title, description, firstImage, project_url, videoUrl, summary || null, showOnCv]
+      `INSERT INTO projects (title, description, image_url, project_url, video_url, summary, show_on_cv, field_bird, highlights)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      [title, description, firstImage, project_url, videoUrl, summary || null, showOnCv,
+        bird.value || null, highlights.value || null]
     );
     const project = insertProject.rows[0];
 
@@ -1247,32 +1408,56 @@ app.put('/api/projects/:id', requireAdmin, async (req, res) => {
     return res.status(400).json({ error: `Summary must be ${SUMMARY_MAX_LEN} characters or fewer` });
   }
   const showOnCv = typeof req.body.show_on_cv === 'boolean' ? req.body.show_on_cv : null;
+  // field_bird: missing = unchanged, '' or null = clear, else one of the birds.
+  // highlights: same semantics as summary.
+  const bird = parseFieldBird(req.body.field_bird, PROJECT_BIRDS);
+  if (!bird.ok) return res.status(400).json({ error: bird.error });
+  const highlights = parseHighlights(req.body.highlights);
+  if (!highlights.ok) return res.status(400).json({ error: highlights.error });
 
+  const client = await pool.connect();
   try {
+    await client.query('BEGIN');
     // First, check if the project exists
-    const checkProject = await pool.query('SELECT * FROM projects WHERE id = $1', [id]);
+    const checkProject = await client.query('SELECT id FROM projects WHERE id = $1 FOR UPDATE', [id]);
     if (checkProject.rows.length === 0) {
+      await client.query('ROLLBACK');
       return res.status(404).send('Project not found');
     }
 
+    // A bird carries at most one project: take it off any other project.
+    if (bird.value) {
+      await client.query('UPDATE projects SET field_bird = NULL WHERE field_bird = $1 AND id <> $2', [bird.value, id]);
+    }
+
     // Update the project
-    const result = await pool.query(
+    const result = await client.query(
       `UPDATE projects 
        SET title = COALESCE($1, title),
            description = COALESCE($2, description),
            image_url = COALESCE($3, image_url),
            project_url = COALESCE($4, project_url),
            summary = CASE WHEN $5::text IS NULL THEN summary ELSE NULLIF($5::text, '') END,
-           show_on_cv = COALESCE($6::boolean, show_on_cv)
-       WHERE id = $7
+           show_on_cv = COALESCE($6::boolean, show_on_cv),
+           field_bird = CASE WHEN $7::boolean THEN $8::text ELSE field_bird END,
+           highlights = CASE WHEN $9::text IS NULL THEN highlights ELSE NULLIF($9::text, '') END
+       WHERE id = $10
        RETURNING *`,
-      [title, description, image_url, project_url, summary, showOnCv, id]
+      [title, description, image_url, project_url, summary, showOnCv,
+        bird.provided, bird.value ?? null, highlights.provided ? highlights.value : null, id]
     );
+    await client.query('COMMIT');
 
     res.json(result.rows[0]);
   } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'That bird was just given to another project. Reload and try again.' });
+    }
     console.error('Error executing query', err.stack);
     res.status(500).send('Server Error');
+  } finally {
+    client.release();
   }
 });
 

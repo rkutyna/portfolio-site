@@ -24,17 +24,17 @@ export default function Header({ brandName = 'Roger Kutyna' }) {
                   </Link>
                 </li>
                 <li>
-                  <Link href="/#about" className="px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors">
+                  <Link href="/classic#about" className="px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors">
                     About
                   </Link>
                 </li>
                 <li>
-                  <Link href="/#projects" className="px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors">
+                  <Link href="/classic#projects" className="px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors">
                     Projects
                   </Link>
                 </li>
                 <li>
-                  <Link href="/#blogs" className="px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors">
+                  <Link href="/classic#blogs" className="px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors">
                     Blog Posts
                   </Link>
                 </li>
@@ -49,7 +49,7 @@ export default function Header({ brandName = 'Roger Kutyna' }) {
                   </Link>
                 </li>
                 <li>
-                  <Link href="/#contact" className="px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors">
+                  <Link href="/classic#contact" className="px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors">
                     Contact
                   </Link>
                 </li>
@@ -92,17 +92,17 @@ export default function Header({ brandName = 'Roger Kutyna' }) {
                   </Link>
                 </li>
                 <li>
-                  <Link href="/#about" className="block px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors" onClick={() => setMobileOpen(false)}>
+                  <Link href="/classic#about" className="block px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors" onClick={() => setMobileOpen(false)}>
                     About
                   </Link>
                 </li>
                 <li>
-                  <Link href="/#projects" className="block px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors" onClick={() => setMobileOpen(false)}>
+                  <Link href="/classic#projects" className="block px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors" onClick={() => setMobileOpen(false)}>
                     Projects
                   </Link>
                 </li>
                 <li>
-                  <Link href="/#blogs" className="block px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors" onClick={() => setMobileOpen(false)}>
+                  <Link href="/classic#blogs" className="block px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors" onClick={() => setMobileOpen(false)}>
                     Blog Posts
                   </Link>
                 </li>
@@ -117,7 +117,7 @@ export default function Header({ brandName = 'Roger Kutyna' }) {
                   </Link>
                 </li>
                 <li>
-                  <Link href="/#contact" className="block px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors" onClick={() => setMobileOpen(false)}>
+                  <Link href="/classic#contact" className="block px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors" onClick={() => setMobileOpen(false)}>
                     Contact
                   </Link>
                 </li>

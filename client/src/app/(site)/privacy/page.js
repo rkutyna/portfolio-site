@@ -58,7 +58,7 @@ export default function PrivacyPage() {
         <p className="mt-4">
           <strong className="text-sky-100">Contact.</strong> Questions about this policy can be sent to
           Roger through the contact details on{" "}
-          <Link href="/#contact" className="text-sky-300 underline hover:text-sky-200">
+          <Link href="/classic#contact" className="text-sky-300 underline hover:text-sky-200">
             rogerkutyna.com
           </Link>
           .

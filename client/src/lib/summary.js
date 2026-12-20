@@ -19,13 +19,16 @@ export function markdownToText(md) {
 // sentence boundary where one is available.
 export function firstSentences(text, maxLen = 280) {
   if (text.length <= maxLen) return text;
-  const sentences = text.match(/[^.!?]+[.!?]+(?=\s|$)/g) || [];
+  // A sentence ends at . ! or ? followed by whitespace, so "5.5", "github.com"
+  // and "M.Sc." stay inside their sentence.
+  const sentences = text.split(/(?<=[.!?])\s+/);
   let out = "";
   for (const s of sentences) {
-    if ((out + s).length > maxLen) break;
-    out += s;
+    const next = out ? `${out} ${s}` : s;
+    if (next.length > maxLen) break;
+    out = next;
   }
-  if (out.trim()) return out.trim();
+  if (out.trim() && /[.!?]$/.test(out)) return out.trim();
   return `${text.slice(0, maxLen).replace(/\s+\S*$/, "")}…`;
 }
 
