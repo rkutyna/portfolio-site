@@ -42,6 +42,10 @@ app.use(cors({
     process.env.API_SERVER_URL,
   ],
   // credentials: true // Uncomment if you ever use cookies for auth
+  // Let browsers reuse a preflight for 10 minutes. Every page view sends a
+  // JSON POST to /api/client-logs from the site's origin, which needs one;
+  // without a max-age Chrome re-asks after 5 seconds.
+  maxAge: 600,
 }));
 
 // --- Client-side logs ---
