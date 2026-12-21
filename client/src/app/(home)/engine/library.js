@@ -71,7 +71,8 @@ function loadImage(src) {
     const i = new Image();
     i.crossOrigin = "anonymous";   // remote covers must not taint the canvases we upload
     i.decoding = "async";
-    i.onload = () => ok(i.naturalWidth ? i : null);
+    // decode off the main thread before drawImage needs the pixels (it would decode synchronously)
+    i.onload = () => { const d = i.decode ? i.decode() : Promise.resolve(); d.catch(() => {}).then(() => ok(i.naturalWidth ? i : null)); };
     i.onerror = () => ok(null);
     i.src = src;
   });
@@ -451,11 +452,12 @@ export async function createLibrary({ THREE, books = [], coverUrl = () => null, 
       const fam = fonts?.[k]; if (!fam) return Promise.resolve();
       return document.fonts.load(`${FONT_STYLE[k][0]} 40px ${fam}`, "AaBbQq").catch(() => {});
     });
-    const all = Promise.all(loads);
+    let loaded = false;
+    const all = Promise.all(loads).then(() => { loaded = true; });
     await Promise.race([all, new Promise((r) => setTimeout(r, 2500))]);
     if (disposed) return null;
     redraw();
-    all.then(redraw);
+    if (!loaded) all.then(redraw);   // only when the faces came after the 2.5 s wait
   }
 
   // ---------- hover (a short tween, self-stopping) ----------

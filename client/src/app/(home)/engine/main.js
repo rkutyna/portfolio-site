@@ -87,11 +87,13 @@ const panels = {journal:$('#journal'), textv:$('#textv'), boardv:$('#boardv')}, 
 const isOpen = id => panels[id].classList.contains('open');
 const busy = () => card.classList.contains('open') || isOpen('journal') || isOpen('textv') || isOpen('boardv');
 function topModal(){ return isOpen('textv') ? panels.textv : isOpen('journal') ? panels.journal : isOpen('boardv') ? panels.boardv : (intro.hidden ? null : intro) }
+let onLayers = ()=>{}; // set by init3D: pauses the scene while a full-screen panel covers it
 function syncInert(){
   const top = topModal();
   for(const el of root.children){
     el.inert = el===card ? (!card.classList.contains('open') || !!top) : (!!top && el!==top);
   }
+  onLayers();
 }
 function focusScene(){ if(started) stage.focus({preventScroll:true}); else document.activeElement?.blur?.() }
 function openPanel(id){
@@ -289,11 +291,13 @@ const slowTimer = setTimeout(()=>{ const g=$('#goBtn'); if(g.disabled && !g.hidd
 // ---------- 3D ----------
 async function init3D(){
 let THREE;
-try{ THREE = await import('three'); }
+try{ THREE = await import('./three'); } // named re-exports only, so the chunk tree-shakes
 catch(e){ fail3D('The 3D marsh could not load.'); return; }
 if(stopped) return;
 canvas = document.createElement('canvas');
-const gl2 = canvas.getContext('webgl2', {antialias:false, powerPreference:'high-performance'});
+// The canvas only ever receives the full-screen post pass (alpha 1, no depth test), so it
+// needs neither a depth buffer nor alpha blending in the compositor.
+const gl2 = canvas.getContext('webgl2', {antialias:false, powerPreference:'high-performance', depth:false, stencil:false, alpha:false});
 if(!gl2){ fail3D('This browser cannot draw the 3D marsh.'); return; }
 $('#stage').appendChild(canvas);
 if(!patchedToNonIndexed){ patchedToNonIndexed=true; const tni=THREE.BufferGeometry.prototype.toNonIndexed; THREE.BufferGeometry.prototype.toNonIndexed=function(){ return this.index? tni.call(this): this } }
@@ -376,7 +380,9 @@ const skyMat = new THREE.ShaderMaterial({side:THREE.BackSide, depthWrite:false, 
   fragmentShader:`uniform vec3 sunDir,zen,hor,haze; varying vec3 vD;
   void main(){ float h=vD.y; vec3 c=mix(hor,zen,pow(smoothstep(-.02,.55,h),.7)); c=mix(haze,c,smoothstep(-.06,.02,h));
   float s=max(dot(vD,sunDir),0.); c+=vec3(1.,.82,.55)*(pow(s,10.)*.35+pow(s,600.)*4.); gl_FragColor=vec4(c,1.); }`});
-const sky = new THREE.Mesh(new THREE.SphereGeometry(1800,32,16), skyMat); sky.frustumCulled=false; sky.renderOrder=-1; scene.add(sky);
+// Drawn last among the opaque objects (it is the farthest thing in the scene, and depth-tested),
+// so only the pixels where sky actually shows run its shader.
+const sky = new THREE.Mesh(new THREE.SphereGeometry(1800,32,16), skyMat); sky.frustumCulled=false; sky.renderOrder=1; scene.add(sky);
 // clouds
 {
   const cm = new THREE.MeshBasicMaterial({vertexColors:true, fog:false});
@@ -394,10 +400,20 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(1800,32,16), skyMat); sky.fr
   scene.add(im);
 }
 const treeGeo = merge([[new THREE.CylinderGeometry(.12,.18,1.2,5).translate(0,.6,0),'#5a4632'],[new THREE.ConeGeometry(1.4,2.6,6).translate(0,2.2,0),'#3f5c3d'],[new THREE.ConeGeometry(1.1,2.2,6).translate(0,3.4,0),'#466744'],[new THREE.ConeGeometry(.75,1.8,6).translate(0,4.5,0),'#4d6e48']]);
+// Instances are split into a near patch and eight 45-degree wedges around the (fixed) viewpoint,
+// so the wedges behind and beside the view are frustum-culled; one InstancedMesh spanning the
+// whole marsh never could be. Same instances and the same random draws, so the same marsh.
 function scatter(geo, mat, n, place){
-  const im=new THREE.InstancedMesh(geo,mat,n), m=new THREE.Matrix4(), q=new THREE.Quaternion(), s=new THREE.Vector3(), p=new THREE.Vector3(), up=new THREE.Vector3(0,1,0), col=new THREE.Color();
-  let i=0, guard=0; while(i<n && guard++<n*60){ const r=place(p,s); if(!r) continue; q.setFromAxisAngle(up,R(0,6.28)); if(r.tilt) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),r.tilt)); m.compose(p,q,s); im.setMatrixAt(i,m); col.setScalar(R(.82,1.1)); im.setColorAt(i,col); i++ }
-  im.count=i; scene.add(im); return im;
+  const m=new THREE.Matrix4(), q=new THREE.Quaternion(), s=new THREE.Vector3(), p=new THREE.Vector3(), up=new THREE.Vector3(0,1,0), col=new THREE.Color(), parts=new Map();
+  let i=0, guard=0; while(i<n && guard++<n*60){ const r=place(p,s); if(!r) continue; q.setFromAxisAngle(up,R(0,6.28)); if(r.tilt) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),r.tilt)); m.compose(p,q,s);
+    const dx=p.x-CAM.x, dz=p.z-CAM.z, k=Math.hypot(dx,dz)<12 ? 8 : Math.floor((Math.atan2(dz,dx)+Math.PI)/(Math.PI/4))%8;
+    if(!parts.has(k)) parts.set(k,[]); parts.get(k).push(m.clone(), R(.82,1.1)); i++ }
+  for(const list of parts.values()){
+    const im=new THREE.InstancedMesh(geo,mat,list.length/2);
+    for(let j=0;j<list.length;j+=2){ im.setMatrixAt(j/2,list[j]); im.setColorAt(j/2,col.setScalar(list[j+1])) }
+    im.computeBoundingSphere(); im.boundingSphere.radius+=1; // room for the sway, which the shader adds
+    scene.add(im);
+  }
 }
 scatter(treeGeo, flatMat, 220, (p,s)=>{const x=R(-240,240), z=R(-60,220); const d=z-shoreZ(x); if(d<10||Math.hypot(x,z)<35) return null; p.set(x,groundY(x,z)-.2,z); const k=R(1.4,3.2); s.set(k,k*R(.9,1.3),k); return true});
 scatter(treeGeo, flatMat, 260, (p,s)=>{const a=R(-1.7,1.7), r=R(360,410); p.set(Math.sin(a)*r,-.5,-Math.cos(a)*r); const k=R(3,5.5); s.set(k,k*R(1,1.4),k); return true});
@@ -419,13 +435,22 @@ function swayMat(){ const m=new THREE.MeshLambertMaterial({vertexColors:true, fl
   vec3 ip=vec3(0.);
   #endif
   float sw=(sin(uTime*1.3+ip.x*.4+ip.z*.3)*.07+sin(uTime*2.9+ip.x*1.7)*.025)*position.y*position.y; transformed.x+=sw; transformed.z+=sw*.5;`)}; return m }
-function cattailGeo(h){ return merge([[new THREE.CylinderGeometry(.016,.024,h,4).translate(0,h/2,0),'#8d8a4a'],[new THREE.CylinderGeometry(.046,.046,.2,6).translate(0,h-.3,0),'#5a3b22'],[new THREE.CylinderGeometry(.004,.008,.16,3).translate(0,h-.12,0),'#8d8a4a'],
+// Drop the bottom cap of an upright cylinder or cone: it faces straight down from below the
+// eye (in the ground, or inside the cattail's head), so it is always back-facing or hidden.
+// Thousands of instances, so that is ~14k fewer triangles a frame for nothing.
+function noBase(g){
+  const p=g.toNonIndexed().attributes.position, a=p.array, out=[]; let lo=Infinity;
+  for(let i=0;i<p.count;i++) lo=Math.min(lo,p.getY(i));
+  for(let i=0;i<p.count;i+=3) if(!(p.getY(i)-lo<1e-6 && p.getY(i+1)-lo<1e-6 && p.getY(i+2)-lo<1e-6)) out.push(...a.subarray(i*3,i*3+9));
+  const n=new THREE.BufferGeometry(); n.setAttribute('position', new THREE.Float32BufferAttribute(out,3)); return n;
+}
+function cattailGeo(h){ return merge([[noBase(new THREE.CylinderGeometry(.016,.024,h,4).translate(0,h/2,0)),'#8d8a4a'],[new THREE.CylinderGeometry(.046,.046,.2,6).translate(0,h-.3,0),'#5a3b22'],[noBase(new THREE.CylinderGeometry(.004,.008,.16,3).translate(0,h-.12,0)),'#8d8a4a'],
   [new THREE.ConeGeometry(.05,h*.85,3).scale(1,1,.35).translate(0,h*.42,0).rotateZ(.16).translate(.04,0,0),'#a2955a'],[new THREE.ConeGeometry(.05,h*.7,3).scale(1,1,.35).translate(0,h*.35,0).rotateX(-.2),'#b3a464'],[new THREE.ConeGeometry(.045,h*.6,3).scale(.35,1,1).translate(0,h*.3,0).rotateZ(-.22).rotateY(1.3),'#978a4f']]) }
 const cattailMat = swayMat();
 const CLUMPS=[]; for(let i=0;i<80;i++){ const x=R(-95,95); const z=shoreZ(x)+R(-5,1.5); if((Math.abs(x)<3.2&&z>-12)||(x>-2.5&&x<5&&z<-9&&z>-40)) {i--;continue} CLUMPS.push([x,z,R(1.5,4)]) }
 CLUMPS.push([-4.6,-11.8,2.2],[-6.5,-10,2.5]);
 for(const h of [1.9,2.4,2.9]) scatter(cattailGeo(h), cattailMat, 340, (p,s)=>{const c=CLUMPS[(rnd()*CLUMPS.length)|0]; const a=R(0,6.28), r=Math.sqrt(rnd())*c[2]; const x=c[0]+Math.cos(a)*r, z=c[1]+Math.sin(a)*r; if(Math.abs(x)<2.4&&z>-11) return null; if(Math.hypot(x+4.2,z+11.5)<.35) return null; if(Math.hypot(x-2.45,z+9.55)<2.2) return null; /* the notice board, BOARD_POS */ const y=groundY(x,z); if(y>.5||y<-1.6) return null; p.set(x,y,z); const k=R(.85,1.1); s.set(k,1,k); return true});
-const grassGeo = merge([[new THREE.ConeGeometry(.07,.9,3).translate(0,.45,0),'#c2a663'],[new THREE.ConeGeometry(.06,.8,3).translate(0,.4,0).rotateZ(.35),'#b39352'],[new THREE.ConeGeometry(.06,.7,3).translate(0,.35,0).rotateZ(-.4).rotateY(1),'#a88a4c']]);
+const grassGeo = merge([[noBase(new THREE.ConeGeometry(.07,.9,3).translate(0,.45,0)),'#c2a663'],[new THREE.ConeGeometry(.06,.8,3).translate(0,.4,0).rotateZ(.35),'#b39352'],[new THREE.ConeGeometry(.06,.7,3).translate(0,.35,0).rotateZ(-.4).rotateY(1),'#a88a4c']]);
 scatter(grassGeo, swayMat(), 2200, (p,s)=>{const x=R(-80,80), z=R(-8,70); const d=z-shoreZ(x); if(d<-.5||(Math.abs(x)<1.6&&z<18)) return null; p.set(x,groundY(x,z)-.05,z); const k=R(.6,1.25); s.set(k,k*R(.8,1.4),k); return true});
 // hero cattail for the blackbird
 const HERO = new THREE.Vector3(-4.2, groundY(-4.2,-11.5), -11.5);
@@ -522,7 +547,7 @@ addBird('hard','hardf', new THREE.Vector3(-29.6,0,-49.6), 2.0, {duck:true, home:
 addBird('baea','baea', new THREE.Vector3(SNAG.x, SNAG.y+9, SNAG.z), -.25);
 const geese=[]; const VEE=[[0,0],[-2.2,-2],[2.2,-2],[-4.4,-4],[4.4,-4],[-6.6,-6]];
 for(const [x,z] of VEE){ const b=addBird('cago','cago',new THREE.Vector3(0,-50,0),0,{goose:true, off:new THREE.Vector3(x,R(-.4,.4),z), ph:R(0,6)}); b.obj.userData.wings.forEach(w=>w.visible=true); b.obj.userData.neck.rotation.x=1.35; b.obj.userData.head.rotation.x=-1.2; b.obj.userData.tail.rotation.x=0; b.obj.visible=false; geese.push(b) }
-let geeseT = -30, geeseDir = 1, geeseAnnounced = false;
+let geeseT = -30, geeseDir = 1, geeseAnnounced = false; const geeseHead = new THREE.Vector3();
 const STEP = 40; // seconds between fly-bys
 
 function animateBirds(t, dt){
@@ -547,7 +572,7 @@ function animateBirds(t, dt){
   if(geeseT>dur+STEP*.25){ geeseT=0; geeseDir*=-1; geeseAnnounced=false }
   const active = geeseT>=0 && geeseT<=dur;
   if(active && !geeseAnnounced){ geeseAnnounced=true; if(started) announceGeese() } // announce each pass as it begins
-  const head = new THREE.Vector3(-geeseDir*span/2 + geeseDir*speed*geeseT, 17+Math.sin(geeseT*.2)*1.5, -48+geeseT*.15);
+  const head = geeseHead.set(-geeseDir*span/2 + geeseDir*speed*geeseT, 17+Math.sin(geeseT*.2)*1.5, -48+geeseT*.15);
   for(const g of geese){ g.obj.visible=active; if(!active) continue;
     g.obj.position.set(head.x + geeseDir*g.off.z*1.6, head.y+g.off.y, head.z+g.off.x*1.6); g.obj.rotation.y = geeseDir>0?Math.PI/2:-Math.PI/2;
     const f=Math.sin(t*5.5+g.ph); g.obj.userData.wings.forEach((w,i)=>{w.rotation.z=(i?-1:1)*f*.75}); g.obj.userData.body.position.y=-f*.03 }
@@ -602,11 +627,48 @@ const post = new THREE.ShaderMaterial({ depthTest:false, depthWrite:false,
 const quad = new THREE.Mesh(new THREE.PlaneGeometry(2,2), post); quad.frustumCulled=false;
 const postScene = new THREE.Scene(); postScene.add(quad); const postCam = new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 let style = 0; // low-poly, chosen 2026-12-08; the other two styles stay in the shader for now
-function setStyle(s){ style=s; post.uniforms.mode.value=s; store.set('ft-style',s); document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed', String(+b.dataset.style===s))); resize() }
+// Only the ink style (2) reads the depth texture; otherwise the multisampled depth is not resolved
+// into it each frame (and tiled GPUs can drop it instead of writing it out).
+function setStyle(s){ style=s; post.uniforms.mode.value=s; rt.resolveDepthBuffer=s===2; store.set('ft-style',s); document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed', String(+b.dataset.style===s))); resize() }
 document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>setStyle(+b.dataset.style));
 
+// ---------- adaptive quality ----------
+// A machine that cannot hold ~40 fps gets a smaller render target (then no MSAA), one step at
+// a time. Each step must pay for itself: if the next window is not clearly faster (the frame
+// was CPU-bound, or the display just runs at 30 Hz), the step is undone, and after a second
+// such miss at that level the governor stops going down. A level that has run fast for a
+// while is tried one step up, once per level; falling back from that try ends the climbing,
+// so it never oscillates. A machine that holds 60 fps never leaves level 0, the original look.
+const LEVELS=[[1,4],[.85,4],[.72,4],[.72,0],[.6,0],[.5,0]]; // [scale of the pixel ratio, MSAA samples]
+const SLOW=24, FAST=18; // ms per frame, as the mean of the quickest 80% of a ~0.75 s window (stalls left out)
+const gov={level:0, floor:LEVELS.length-1, ceil:0, ft:[], t0:0, slow:0, fast:0, test:null, tried:new Set(), missed:new Set(), skipUntil:performance.now()+2000, forced:false};
+// one-off main-thread work (building the library, warming views) must not read as a slow machine
+const quiet=(ms=300)=>{ gov.ft=[]; gov.skipUntil=Math.max(gov.skipUntil, performance.now()+ms) };
+function setLevel(l){
+  gov.level=l; const m=LEVELS[l][1];
+  if(rt.samples!==m){ rt.samples=m; rt.dispose(); if(viewsWarmed) warmViews() } // reallocated at the next render; new pipelines
+  resize();
+}
+function govern(now, ms){
+  if(gov.forced || now<gov.skipUntil) return;
+  if(!gov.ft.length) gov.t0=now;
+  gov.ft.push(ms); if(now-gov.t0<750 || gov.ft.length<6) return;
+  const s=gov.ft.sort((a,b)=>a-b), n=Math.ceil(s.length*.8); let avg=0; for(let i=0;i<n;i++) avg+=s[i]/n; gov.ft=[];
+  const down=()=>{ gov.test={down:true, before:avg}; setLevel(gov.level+1); gov.skipUntil=now+300 };
+  if(gov.test){ const t=gov.test; gov.test=null;
+    if(t.down && avg>t.before*.9){ const l=gov.level-1; if(gov.missed.has(l)) gov.floor=l; else { gov.missed.add(l); gov.slow=-12 } setLevel(l); gov.skipUntil=now+300 } // no real gain: undo (and wait ~10 s, or stop for good)
+    else if(t.down){ if(avg>SLOW && gov.level<gov.floor) down() }                                      // it helped and is still slow: next step
+    else if(avg>SLOW){ gov.ceil=gov.level+1; setLevel(gov.level+1); gov.skipUntil=now+300 }             // the step up was too much: back, stop climbing
+    return }
+  if(avg>SLOW){ gov.fast=0; if(++gov.slow>=2 && gov.level<gov.floor){ gov.slow=0; down() } return }
+  gov.slow=0;
+  if(avg<FAST && gov.level>gov.ceil && !gov.tried.has(gov.level-1) && ++gov.fast>=8){ gov.fast=0; gov.tried.add(gov.level-1); gov.test={down:false}; setLevel(gov.level-1); gov.skipUntil=now+300 }
+}
+
+// Device pixels are also capped at a 4K frame, which only touches 5K/6K-class displays.
+const MAX_PX=3840*2160;
 function resize(){
-  const w=innerWidth, h=innerHeight, dpr=Math.min(devicePixelRatio, style===1?1:(w<700?1.5:2));
+  const w=innerWidth, h=innerHeight, dpr=Math.min(devicePixelRatio, style===1?1:(w<700?1.5:2), Math.sqrt(MAX_PX/(w*h)))*LEVELS[gov.level][0];
   renderer.setPixelRatio(dpr); renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix();
   rt.setSize(Math.floor(w*dpr), Math.floor(h*dpr)); post.uniforms.res.value.set(Math.floor(w*dpr), Math.floor(h*dpr));
   const svg=$('#binos'); svg.setAttribute('viewBox',`0 0 ${w} ${h}`); svg.setAttribute('width',w); svg.setAttribute('height',h);
@@ -732,10 +794,16 @@ function centerLeftOfCard(c){
 const LIB_POS = new THREE.Vector3(1.85, .585, -7.45);
 function libHit(x,y){ if(!lib) return null; ndc.set(x/innerWidth*2-1, -(y/innerHeight)*2+1); ray.setFromCamera(ndc, camera); return lib.hitTest(ray) }
 let hoverBook = null;
-if(BOOKS.length){
+// Built once the first frames are on screen (it is behind you at the start). Its textures are
+// uploaded and its shaders compiled before it joins the scene, so turning to it does not stall.
+function loadLibrary(){
   import('./library').then(({createLibrary})=>createLibrary({THREE, books:BOOKS.slice(0,SHELF_BOOKS), coverUrl:b=>b.cover_url||null, showCovers:true, fonts:fonts.spine, renderer}))
-    .then(l=>{ if(stopped){ l.dispose(); return } lib=l; l.group.position.copy(LIB_POS); l.group.rotation.y=Math.atan2(CAM.x-LIB_POS.x, CAM.z-LIB_POS.z); scene.add(l.group) })
-    .catch(err=>console.error('library', err));
+    .then(async l=>{ if(!l) return; if(stopped){ l.dispose(); return }
+      l.group.position.copy(LIB_POS); l.group.rotation.y=Math.atan2(CAM.x-LIB_POS.x, CAM.z-LIB_POS.z);
+      await warm(l.group); if(stopped){ l.dispose(); return }
+      l.group.updateMatrixWorld(); l.group.matrixAutoUpdate=false; // the books inside still move on hover
+      lib=l; scene.add(l.group); quiet(); warmViews() })
+    .catch(err=>{ console.error('library', err); warmViews() });
 }
 
 // ---------- controls ----------
@@ -755,7 +823,11 @@ function aimAssist(){
 }
 function setBinos(on, assist){ if(on && !binos && assist) aimAssist(); if(on && $('#tip').textContent.startsWith('Too far')){ $('#tip').textContent=''; tipPrio=-1 } binos=on; $('#binos').classList.toggle('on',on); $('#binoBtn').setAttribute('aria-pressed',on); $('#binoBtn').classList.toggle('on',on); if(on) shownTips.add('bino') }
 $('#binoBtn').onclick=()=>setBinos(!binos, true);
-let drag=null, lpTimer=0, lastPtr='mouse';
+let drag=null, lpTimer=0, lastPtr='mouse', hoverAt=null;
+function hoverTest({x,y}){
+  const bh=boardHit(x,y), n=bh?.note||null, lh=n?null:libHit(x,y), lb=lh?.book||null;
+  canvas.style.cursor=(n||lh||bh)?'pointer':''; if(n!==hoverNote){ hoverNote=n; drawBoard() } if(lb!==hoverBook){ hoverBook=lb; lib?.setHover(lb) }
+}
 canvas.addEventListener('pointerdown', e=>{
   if(e.button===2) return; lastPtr=e.pointerType;
   if(drag){ drag.multi=true; return } // a second finger: ignore it, and don't treat the gesture as a tap
@@ -765,7 +837,7 @@ canvas.addEventListener('pointerdown', e=>{
   if(e.pointerType==='touch'){ clearTimeout(lpTimer); lpTimer=setTimeout(()=>{ if(drag && !drag.moved && !drag.multi){ drag.long=true; if(!binos) aimAt(drag.sx,drag.sy); setBinos(!binos) } }, 450) }
 });
 canvas.addEventListener('pointermove', e=>{
-  if(!drag){ if(e.pointerType==='mouse' && started){ const n=boardHit(e.clientX,e.clientY)?.note||null; const bh=boardHit(e.clientX,e.clientY), lh=n?null:libHit(e.clientX,e.clientY), lb=lh?.book||null; canvas.style.cursor=(n||lh||bh)?'pointer':''; if(n!==hoverNote){ hoverNote=n; drawBoard() } if(lb!==hoverBook){ hoverBook=lb; lib?.setHover(lb) } } return }
+  if(!drag){ if(e.pointerType==='mouse' && started) hoverAt={x:e.clientX, y:e.clientY}; return } // raycast once per frame, in frame()
   if(e.pointerId!==drag.id) return;
   const k=(fov*Math.PI/180)/innerHeight; yawT+=(e.clientX-drag.x)*k; pitchT+=(e.clientY-drag.y)*k; pitchT=Math.max(-.55,Math.min(.75,pitchT)); drag.x=e.clientX; drag.y=e.clientY;
   const dist=Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy);
@@ -778,7 +850,7 @@ canvas.addEventListener('pointerup', e=>{
   if(Math.hypot(e.clientX-d.sx,e.clientY-d.sy)<7 && performance.now()-d.t<600) snapAt(e.clientX,e.clientY);
 });
 canvas.addEventListener('pointercancel', ()=>{ drag=null; clearTimeout(lpTimer) });
-canvas.addEventListener('pointerleave', ()=>{ if(hoverNote){ hoverNote=null; drawBoard() } if(hoverBook){ hoverBook=null; lib?.setHover(null) } });
+canvas.addEventListener('pointerleave', ()=>{ hoverAt=null; if(hoverNote){ hoverNote=null; drawBoard() } if(hoverBook){ hoverBook=null; lib?.setHover(null) } });
 // no emulated mouse events after a tap: they would pull focus back to the scene from a card that just opened
 canvas.addEventListener('touchend', e=>{ if(e.cancelable) e.preventDefault() }, {passive:false});
 canvas.addEventListener('contextmenu', e=>{ e.preventDefault(); if(lastPtr==='touch'||!started) return; if(!binos) aimAt(e.clientX,e.clientY); setBinos(!binos) });
@@ -804,7 +876,8 @@ game = {
   },
   keyup(e){ keys[e.key.toLowerCase()]=false },
 };
-function lookAt(v, inst){ const d=v.clone().sub(CAM); const y=Math.atan2(-d.x,-d.z), p=Math.atan2(d.y,Math.hypot(d.x,d.z)); let dy=y-yawT; dy=Math.atan2(Math.sin(dy),Math.cos(dy)); yawT+=dy; pitchT=p; if(inst){yaw=yawT;pitch=pitchT} }
+const lookD=new THREE.Vector3();
+function lookAt(v, inst){ const d=lookD.copy(v).sub(CAM); const y=Math.atan2(-d.x,-d.z), p=Math.atan2(d.y,Math.hypot(d.x,d.z)); let dy=y-yawT; dy=Math.atan2(Math.sin(dy),Math.cos(dy)); yawT+=dy; pitchT=p; if(inst){yaw=yawT;pitch=pitchT} }
 // Start with the blackbird a quarter of the way in from the left, whatever the window's shape.
 function setStartView(){
   const b=birds.find(x=>x.key==='rwbl'); b.obj.getWorldPosition(b.center); const d=b.center.clone().sub(CAM);
@@ -821,8 +894,8 @@ function focusNext(dir){
 function uniqueBirds(){ const seen=new Set(); return birds.filter(b=>!seen.has(b.key)&&seen.add(b.key)) } // always all 7; the geese answer with their hint when not flying
 
 // ---------- snapping ----------
-const v3=new THREE.Vector3();
-function screenOf(b, fovOverride){ b.obj.getWorldPosition(b.center); b.center.y+=b.size*.25; v3.copy(b.center).project(camera); const z=v3.z; const f=fovOverride||camera.fov; return {x:(v3.x+1)/2*innerWidth, y:(1-v3.y)/2*innerHeight, front:z<1&&b.center.clone().sub(camera.position).dot(camera.getWorldDirection(new THREE.Vector3()))>0, px:b.size/b.center.distanceTo(camera.position)/(2*Math.tan(f*Math.PI/360))*innerHeight} }
+const v3=new THREE.Vector3(), sv=new THREE.Vector3(), sdir=new THREE.Vector3(); // scratch: screenOf runs every frame for the hint marker and the mockingbird
+function screenOf(b, fovOverride){ b.obj.getWorldPosition(b.center); b.center.y+=b.size*.25; v3.copy(b.center).project(camera); const z=v3.z; const f=fovOverride||camera.fov; return {x:(v3.x+1)/2*innerWidth, y:(1-v3.y)/2*innerHeight, front:z<1&&sv.copy(b.center).sub(camera.position).dot(camera.getWorldDirection(sdir))>0, px:b.size/b.center.distanceTo(camera.position)/(2*Math.tan(f*Math.PI/360))*innerHeight} }
 const flashEl=$('#flash');
 function flash(){ if(reduced) return; flashEl.animate([{opacity:.95},{opacity:0}],{duration:420,easing:'ease-out'}) }
 let pendingSnap=false;
@@ -892,16 +965,65 @@ function tutorial(t){
 }
 function announceGeese(){ if(busy()) return; tip(found.has('cago')?'Geese honking overhead.':`Canada Geese are flying over the water from the ${geeseDir>0?'left':'right'}. ${coarse?'Tap':'Click'} the flock to photograph one!`, 7000, 1); if(soundOn) call('cago', -geeseDir*.8) }
 
+// ---------- warm-up: shaders and textures off the critical path ----------
+const idle=(fn, timeout=1200)=>{ const run=()=>{ if(!stopped) fn() }; window.requestIdleCallback ? requestIdleCallback(run,{timeout}) : window.setTimeout(run, 50) };
+// upload an object's textures and compile its programs (in parallel where the browser can)
+async function warm(obj){
+  const texs=new Set();
+  obj.traverse(o=>{ for(const m of [o.material].flat()) if(m) for(const k of ['map','emissiveMap']) if(m[k]) texs.add(m[k]) });
+  for(const t of texs) renderer.initTexture(t);
+  // programs are keyed on the output target (the HDR target is linear, the canvas sRGB), so
+  // compile against the one the scene really renders into (compileAsync warns where the browser
+  // cannot compile in parallel; plain compile still starts the work before the first draw)
+  let p; renderer.setRenderTarget(rt); try{ p=renderer.extensions.has('KHR_parallel_shader_compile') ? renderer.compileAsync(obj, camera, scene) : renderer.compile(obj, camera, scene) }catch{} renderer.setRenderTarget(null);
+  quiet(); try{ await p }catch{}
+}
+// Then draw the scene once, unseen, toward what the start view leaves out (board and library,
+// behind, to the side): software rasterisers and some drivers build their pipelines on first
+// draw, and that is better spent behind the intro than on the first turn. The next frame
+// redraws the target, so none of this reaches the screen.
+let viewsWarmed=false;
+function warmViews(){
+  viewsWarmed=true; const dirs=[-1.3, yaw+Math.PI, yaw-Math.PI/2, yaw+Math.PI/2];
+  const step=()=>{ const y=dirs.shift(); if(y==null) return;
+    const {x:x0, y:y0}=camera.rotation; camera.rotation.set(-.06,y,0); camera.updateMatrixWorld();
+    renderer.setRenderTarget(rt); renderer.render(scene,camera); renderer.setRenderTarget(null);
+    camera.rotation.set(x0,y0,0); camera.updateMatrixWorld(); quiet(); idle(step) };
+  idle(step);
+}
+// After the first frame: compile what the start view did not need (the board, the puddle...),
+// upload the board, build the library, then warm the views.
+let warmed=false;
+function afterFirstFrame(){
+  if(warmed) return; warmed=true;
+  idle(()=>{ warm(scene).then(()=>{ if(BOOKS.length) idle(loadLibrary); else warmViews() }) });
+}
+
 // ---------- loop ----------
-let last=performance.now(), tStart=0, songT=4;
+// The scene stops drawing while a full-screen panel (journal, text version, board sheet) is
+// open or the tab is hidden. Scene time stops with it: on the first frame back, the clock
+// is shifted by the length of the pause, so water, birds and geese carry on from where they
+// were instead of jumping ahead.
+let last=performance.now(), tStart=0, songT=4, paused=false, resumed=false, clockShift=0;
+const covered=()=>document.hidden || isOpen('journal') || isOpen('textv') || isOpen('boardv');
+function syncRun(){
+  if(stopped) return;
+  if(covered()){ if(!paused){ paused=true; cancelAnimationFrame(rafId) } }
+  else if(paused){ paused=false; resumed=true; rafId=requestAnimationFrame(frame) } // drawn before the panel's removal is painted
+}
+onLayers=syncRun; on(document, 'visibilitychange', syncRun);
 const swayN=(t)=>Math.sin(t*1.7)*.6+Math.sin(t*2.9+1)*.3+Math.sin(t*5.3)*.1;
 const bv=new THREE.Vector3();
 function frame(now){
-  const dt=Math.min(.05,(now-last)/1000); last=now; const t=now/1000; uTime.value=t;
+  if(paused) return;
+  if(resumed){ resumed=false; clockShift+=now-last; last=now; gov.ft=[]; gov.skipUntil=now+600 }
+  else govern(now, now-last);
+  const dt=Math.min(.05,(now-last)/1000); last=now; const t=(now-clockShift)/1000; uTime.value=t;
+  if(hoverAt){ hoverTest(hoverAt); hoverAt=null }
   const kspd=(fov*Math.PI/180)*.9*dt; if(keys['arrowleft']||keys['a']) yawT+=kspd; if(keys['arrowright']||keys['d']) yawT-=kspd; if(keys['arrowup']||keys['w']) pitchT=Math.min(.75,pitchT+kspd); if(keys['arrowdown']||keys['s']) pitchT=Math.max(-.55,pitchT-kspd);
   if(trackBird){ if(!trackBird.obj.visible) trackBird=null; else { trackBird.obj.getWorldPosition(trackBird.center); lookAt(trackBird.center) } }
   const sm=reduced?1:Math.min(1,dt*12); yaw+=(yawT-yaw)*sm; pitch+=(pitchT-pitch)*sm;
-  const fT=binos?FOV_BINO:FOV_WIDE; fov+= (fT-fov)*(reduced?1:Math.min(1,dt*7)); camera.fov=fov; camera.updateProjectionMatrix();
+  const fT=binos?FOV_BINO:FOV_WIDE; fov+= (fT-fov)*(reduced?1:Math.min(1,dt*7)); if(camera.fov!==fov){ camera.fov=fov; camera.updateProjectionMatrix() }
   const shake = binos&&!reduced ? .0022 : 0;
   camera.rotation.set(pitch+swayN(t*1.1)*shake, yaw+swayN(t*.9+3)*shake, 0);
   sky.position.copy(camera.position);
@@ -912,9 +1034,14 @@ function frame(now){
     songT-=dt; if(songT<0){ songT=R(7,14); const pool=birds.filter(b=>!b.goose&&b.obj.visible); const b=pool[(rnd()*pool.length)|0]; if(b.display) b.obj.userData.disp=1.6; if(soundOn){const s=screenOf(b); call(b.key, Math.max(-1,Math.min(1,(s.x/innerWidth-.5)*2*(s.front?1:-1))))} }
   }
   renderer.setRenderTarget(rt); renderer.render(scene,camera); renderer.setRenderTarget(null); renderer.render(postScene,postCam);
-  if(!stopped) rafId=requestAnimationFrame(frame);
+  if(stopped) return; if(!warmed) afterFirstFrame();
+  if(covered()) paused=true; else rafId=requestAnimationFrame(frame); // e.g. the text version was opened while the marsh loaded
 }
-if(/^(localhost|127\.0\.0\.1)$/.test(location.hostname) || /[?&]ftdebug\b/.test(location.search)) window.ft={root,groundY,THREE,camera,scene,renderer,look:(y,p)=>{yawT=yaw=y;pitchT=pitch=p},binos:(o)=>{setBinos(o);fov=o?FOV_BINO:FOV_WIDE},style:setStyle,birds,lookAtBird:(k)=>{const b=birds.find(x=>x.key===k);b.obj.getWorldPosition(b.center);lookAt(b.center,true)},snapCenter:()=>snapAt(innerWidth/2,innerHeight/2),screenOf,faceBoard:()=>{faceBoard();yaw=yawT;pitch=pitchT},notes:NOTES};
+if(/^(localhost|127\.0\.0\.1)$/.test(location.hostname) || /[?&]ftdebug\b/.test(location.search)) window.ft={root,groundY,THREE,camera,scene,renderer,look:(y,p)=>{yawT=yaw=y;pitchT=pitch=p},binos:(o)=>{setBinos(o);fov=o?FOV_BINO:FOV_WIDE},style:setStyle,birds,lookAtBird:(k)=>{const b=birds.find(x=>x.key===k);b.obj.getWorldPosition(b.center);lookAt(b.center,true)},snapCenter:()=>snapAt(innerWidth/2,innerHeight/2),screenOf,faceBoard:()=>{faceBoard();yaw=yawT;pitch=pitchT},notes:NOTES,
+  perf:()=>({level:gov.level, scale:LEVELS[gov.level][0], samples:rt.samples, pr:renderer.getPixelRatio(), floor:gov.floor, ceil:gov.ceil, paused}),
+  quality:(l)=>{ gov.forced=l!=null; if(l!=null) setLevel(l) }, levels:LEVELS, rt, drawBoard};
+// Everything but the birds and the sky dome stays put: compute those matrices once.
+{ const live=new Set([sky, ...birds.map(b=>b.obj)]); for(const o of scene.children) if(!live.has(o)) o.traverse(c=>{ c.updateMatrix(); c.matrixAutoUpdate=false }) }
 setStartView();
 rafId=requestAnimationFrame(frame);
 clearTimeout(slowTimer);
