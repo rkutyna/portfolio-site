@@ -18,10 +18,12 @@ COPY . .
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL
 
-# .next/cache is the compiler's build cache (~110MB) plus build-time fetch
-# results; at runtime docker-compose mounts an empty tmpfs over it, so leave
-# it out of the image.
-RUN npm run build && rm -rf .next/cache
+# scripts/build.sh is `next build`, retried (up to 4 times) only when
+# next/font's Google Fonts download fails, which happens now and then (see the
+# script). .next/cache is the compiler's build cache (~110MB) plus build-time
+# fetch results; at runtime docker-compose mounts an empty tmpfs over it, so
+# leave it out of the image.
+RUN sh scripts/build.sh && rm -rf .next/cache
 
 
 # Stage 2: Create the lean production image

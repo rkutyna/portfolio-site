@@ -107,6 +107,19 @@ npm run build    # production build
 npm run lint     # ESLint
 ```
 
+The Docker build runs `client/scripts/build.sh` instead of `npm run build`:
+the same `next build`, retried up to four times when (and only when) next/font
+failed to download a Google font. Google now and then answers a variable font
+(Jost and Nunito Sans have been seen) with a `fonts.gstatic.com/l/font?kit=...`
+URL that has no file extension, and Next 15's loader throws "Cannot read
+properties of null (reading '1')" on it; asking again gets the normal file.
+Next 16 handles those URLs, so the retry can go with that upgrade. Self-hosting
+the same faces from `@fontsource` packages was tried and rejected: those files
+carry TrueType hinting that Google strips (so they are larger, and render
+differently where hinting is applied, e.g. Windows), and fontsource's static
+instances of the variable spine fonts do not match the variable fonts'
+outlines.
+
 ### Server (Express) — without Docker
 
 ```bash
@@ -222,7 +235,7 @@ Originals average ~10 MB; thumbnails average ~29 KB. Rendering originals directl
 
 Pages live in three places under `client/src/app/`:
 
-- `(home)/` — the home page `/`, the "field trip": a first-person 3D salt marsh (three.js, installed from npm) where visitors photograph birds to read about Roger's work, with a 3D notice board of projects and posts and a little free library of recently read Kobo books. `FieldTrip.js` server-renders all the readable markup (intro, board sheet with notes and books, text version), so crawlers, link previews and visitors without WebGL get the content; `engine/main.js` starts after hydration, builds the scene and drives that markup directly (React never re-renders it), and `engine/library.js` builds the book box. Data is shaped on the server in `client/src/lib/fieldtrip.js`. `fieldtrip.css` scopes every rule under `.ft`; fonts come from `(home)/fonts.js`, including stand-ins for the book-spine fonts. `window.ft` is a debug hook, enabled only on localhost or with `?ftdebug`. The design history and QA tooling are outside the repo (`~/Documents/GitHub/minipc/prototypes/`)
+- `(home)/` — the home page `/`, the "field trip": a first-person 3D salt marsh (three.js, installed from npm) where visitors photograph birds to read about Roger's work, with a 3D notice board of projects and posts and a little free library of recently read Kobo books. `FieldTrip.js` server-renders all the readable markup (intro, board sheet with notes and books, text version), so crawlers, link previews and visitors without WebGL get the content; `engine/main.js` starts after hydration, builds the scene and drives that markup directly (React never re-renders it), and `engine/library.js` builds the book box. Data is shaped on the server in `client/src/lib/fieldtrip.js`. `fieldtrip.css` scopes every rule under `.ft`; fonts come from `(home)/fonts.js`, including stand-ins for the book-spine fonts. Only the faces the first screen uses are preloaded: Newsreader's italic (Latin names on bird cards) is a separate, non-preloaded call of the same family, which `FieldTrip.js` fetches once the page has loaded, and the spine fonts load when the library draws. `(home)/layout.js` preconnects to the API origin (covers, page-view log) when it differs from the site's. `window.ft` is a debug hook, enabled only on localhost or with `?ftdebug`. The design history and QA tooling are outside the repo (`~/Documents/GitHub/minipc/prototypes/`)
 - `(site)/` — a route group (no URL segment) holding every classic page. Its `layout.js` adds the header, footer and dark theme. Imports that leave the group use the `@/` alias (`@/lib/...`, `@/app/components/...`).
 - `cv/` — the recruiter page, with its own `layout.js` (Newsreader / IBM Plex fonts, light palette with a dark variant) and no header. The root `layout.js` is bare (html, body, logger) so each area brings its own look; `not-found.js` and `error.js` render under the root alone.
 
@@ -324,7 +337,15 @@ first result with a cover and a matching title wins (credited to its
 `/works/...` page); no match means no cover. Requests are sequential, at most
 one a second, with the User-Agent `portfolio-books-sync/1.0`, and answers are
 cached in `~/.cache/portfolio-books/` (covers by ISBN or `cover_i`; "no cover"
-answers are retried after 30 days), so a sync normally makes no requests. The
+answers are retried after 30 days), so a sync normally makes no requests.
+When `jpegtran` is installed (Homebrew `jpeg-turbo`), each cover is rewritten
+with `jpegtran -optimize -copy all`, which only re-encodes the Huffman tables:
+the decoded pixels are identical and the files ~4% smaller. The optimised
+copies are cached under `opt/` by the source's SHA-1, so a cover's mtime (its
+URL's `?v=`) changes once, when it is first optimised, and then stays stable.
+Covers stay JPEG at Open Library's size (≤500 px tall), which is already below
+what the 3D library (512 px cap) and the book card (128 CSS px wide, 256-384
+device px) can use, so they are not resized. The
 files are streamed as a tar into `books/.incoming/` through `docker exec -i` on
 the API container (its root is read-only; the volume is not), then renamed into
 place: covers, then `covers.json`, then `books.json`, so a half-copied export
@@ -366,6 +387,29 @@ The current render sites are the project and blog detail pages, `About`,
 `Contact`, and `MarkdownPreview` (`client/src/app/(site)/admin/MarkdownPreview.js`),
 which the project and blog editors show beside the textarea at all times so a
 pasted URL visibly becomes a link before publishing.
+
+## Resource limits and capacity
+
+`docker-compose.yml` caps each service (`mem_limit`, `cpus`, `pids_limit`;
+compose applies them without swarm) so the site cannot starve the other
+services on rk-minipc: client 1 GB / 2 CPUs, server 512 MB / 1.5 CPUs, worker
+2 GB / 2 CPUs at half CPU weight, db 512 MB / 1 CPU. The sizing and the
+measurements behind it are in the comment at the top of the file. Two things
+to keep in mind when changing them: the client's cache tmpfs mounts (up to 320
+MB) count against the client's memory limit, and the worker's peak is a full
+decode of the largest photo it converts (~500 MB for 48 MP), so do not cap it
+near that. Node sizes its heap to half its container's limit on its own.
+Changing a limit needs only `docker compose up -d <service>` (no rebuild).
+
+Measured on the box against the staging stack (2026-12-20): a cached `/` costs
+the client ~4 ms of CPU (~200 req/s on one connection, ~670 req/s at 50, p95
+108 ms); an uncached render 40-90 ms; `/api/books` ~0.8 ms and a cover ~1.3 ms
+of API CPU. Next gzips `/_next/static` files on every request it serves (the
+three.js chunk costs ~27 ms of CPU each), but Cloudflare caches them, so the
+origin pays that only on an edge miss (after a deploy, or a visitor at a cold
+Cloudflare location). The API allows CORS preflights to be cached for 10
+minutes (`maxAge` in `server/index.js`), so the per-visit page-view log is one
+request after the first.
 
 ## Server-side rendering
 

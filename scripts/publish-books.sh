@@ -14,7 +14,8 @@
 #    (covers.openlibrary.org/b/isbn/<isbn>-L.jpg?default=false); otherwise a
 #    title/author search whose first result with a cover and a matching title
 #    wins. No match means no cover. Each cover is credited to its Open Library
-#    page in covers.json.
+#    page in covers.json. Covers are losslessly re-encoded with jpegtran
+#    -optimize when it is installed (identical pixels, ~4% fewer bytes).
 # 3. Copies books.json, covers.json and covers/<id>.jpg into books/ in the API
 #    server's uploads volume over SSH (as rkadmin, like publish-resume.sh; the
 #    containers are read-only but the volume is not). Everything lands in a
@@ -48,7 +49,7 @@ DRY_RUN=0
 case "${1:-}" in
   "") ;;
   --dry-run|-n) DRY_RUN=1 ;;
-  -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
   *) fail "unknown argument: $1 (try --dry-run)" ;;
 esac
 
@@ -74,7 +75,7 @@ mkdir -p "$STAGE/covers" "$CACHE_DIR"
 
 # --- 1 + 2: validate the export and build covers/, covers.json, covers.list ---
 python3 -I - "$BOOKS_JSON" "$STAGE" "$CACHE_DIR" <<'PY'
-import hashlib, json, os, re, shutil, sys, time, unicodedata
+import hashlib, json, os, re, shutil, subprocess, sys, time, unicodedata
 import urllib.error, urllib.parse, urllib.request
 
 books_path, stage, cache = sys.argv[1:4]
@@ -201,6 +202,29 @@ def cover_by_search(title, author):
         save(jpg, data)
     return jpg, f"https://openlibrary.org{hit['key']}", f"{how}, cover_i {hit['cover_i']}"
 
+def optimized(src):
+    """Open Library's JPEGs carry unoptimised Huffman tables. jpegtran -optimize
+    rewrites only those (lossless: the decoded pixels are identical), which
+    makes the covers ~4% smaller. The result is cached by the source's hash,
+    so its mtime (the URL's ?v=) changes once, when a cover is first
+    optimised, and then stays put. Without jpegtran the original is used."""
+    jt = shutil.which("jpegtran")
+    if not jt:
+        return src
+    with open(src, "rb") as f:
+        data = f.read()
+    dest = os.path.join(cache, "opt", hashlib.sha1(data).hexdigest() + ".jpg")
+    if os.path.exists(dest):
+        return dest
+    try:
+        out = subprocess.run([jt, "-optimize", "-copy", "all", src], capture_output=True, timeout=60, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return src
+    if not is_jpeg(out) or len(out) >= len(data):
+        return src
+    save(dest, out)
+    return dest
+
 credits, names, seen = {}, [], set()
 for book in doc["books"]:
     if not isinstance(book, dict):
@@ -231,7 +255,7 @@ for book in doc["books"]:
         src = credit = None
     if src:
         dest = os.path.join(stage, "covers", f"{bid}.jpg")
-        shutil.copy2(src, dest)  # keep the cache file's mtime: it versions the URL
+        shutil.copy2(optimized(src), dest)  # keep the cache file's mtime: it versions the URL
         credits[bid] = {"source": "Open Library", "url": credit}
         names.append(f"{bid}.jpg")
     log(f"  {bid}: {title.strip()[:50]} -> {'; '.join(notes)}{'' if src else ' -> no cover'}")

@@ -31,6 +31,18 @@ export default function FieldTrip({ data, fonts }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Newsreader italic (the Latin names on bird cards) is not preloaded, so it
+  // stays off the first paint's critical path (fonts.js). Fetch it as soon as
+  // the page has loaded, well before a visitor can photograph a bird.
+  useEffect(() => {
+    const warm = () => { document.fonts?.load(`italic 400 16px ${fonts.serif}`).catch(() => {}); };
+    if (document.readyState === "complete") warm();
+    else window.addEventListener("load", warm, { once: true });
+    return () => window.removeEventListener("load", warm);
+    // fonts never change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const note = (n, i) => {
     const idx = notes.indexOf(n);
     if (n.kind === "project")
