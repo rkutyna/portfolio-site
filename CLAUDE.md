@@ -33,7 +33,7 @@ All services are orchestrated via `docker-compose.yml` in the repo root.
 - Returns a JWT (2h expiry) signed with `JWT_SECRET`
 - Admin pages store the token in `localStorage` as `admin_jwt`
 - Protected API routes use the `requireAdmin` middleware which validates the Bearer token
-- Client-side admin calls go through `adminFetch()` in `client/src/app/admin/useAdminAuth.js`, which clears the token and redirects to `/hiddenlogin?expired=1` on a 401/403 rather than failing silently
+- Client-side admin calls go through `adminFetch()` in `client/src/app/(site)/admin/useAdminAuth.js`, which clears the token and redirects to `/hiddenlogin?expired=1` on a 401/403 rather than failing silently
 
 ### Key API routes
 
@@ -51,7 +51,7 @@ All services are orchestrated via `docker-compose.yml` in the repo root.
 | PUT | `/api/blogs/:id/images/order` | admin (same; does not touch the post's date) |
 | GET | `/api/photos` | public |
 | POST | `/api/photos` | admin |
-| PUT | `/api/photos/:id` | admin |
+| PUT | `/api/photos/:id` | admin (`title`, `caption`, `field_bird`: missing = unchanged, `''`/null = clear) |
 | DELETE | `/api/photos/:id` | admin |
 | POST | `/api/admin/login` | public (rate-limited) |
 | PUT | `/api/photos/group/:groupId` | admin (updates title/caption for the whole set) |
@@ -59,13 +59,16 @@ All services are orchestrated via `docker-compose.yml` in the repo root.
 | GET | `/api/content` | public |
 | PUT | `/api/content` | admin (partial map of known keys) |
 | DELETE | `/api/content/:key` | admin (restore one key to its default) |
+| GET | `/api/field-trip/prints` | public (one entry per bird with a print, in bird order) |
+| GET | `/api/books` | public (Kobo export from `uploads/books/`; `Cache-Control: public, max-age=300`) |
 
 ### Database tables
 
-- `projects` - portfolio projects, with `project_images` for multi-image support. `summary` (optional, ≤600 chars) is the recruiter blurb on `/cv`, which falls back to the description's opening sentences (`client/src/lib/summary.js`) when blank; `show_on_cv` (default true) leaves a project off `/cv`. `PUT` treats a missing `summary` key as unchanged and an empty string as "clear it"
+- `projects` - portfolio projects, with `project_images` for multi-image support. `summary` (optional, ≤600 chars) is the recruiter blurb on `/cv`, which falls back to the description's opening sentences (`client/src/lib/summary.js`) when blank; `show_on_cv` (default true) leaves a project off `/cv`. `PUT` treats a missing `summary` key as unchanged and an empty string as "clear it". For the field-trip home page, `field_bird` (null or one of the seven bird keys, see below) is the bird that carries the project, and `highlights` (optional, ≤600 chars, newline-separated short lines; the scene shows the first 3) uses the same missing/empty semantics as `summary`. Lines are trimmed and blank ones dropped on save
 - `blogs` - blog posts, with `blog_images` for multi-image support. `PUT /api/blogs/:id` stamps `date = NOW()`, so an edit moves the post to the top; the admin only sends it when the title or text changed
 - Image order is `position` in `project_images`/`blog_images`; the first image is the cover and is mirrored into the parent's `image_url`
-- `photos` - photo gallery; `image_url IS NULL` means conversion is pending (or failed, if `conversion_failed`); `thumb_url IS NULL` means derivatives are pending; `storage_key` is the relative path within `/uploads/`; `upload_group_id` groups photos uploaded together
+- `photos` - photo gallery; `image_url IS NULL` means conversion is pending (or failed, if `conversion_failed`); `thumb_url IS NULL` means derivatives are pending; `storage_key` is the relative path within `/uploads/`; `upload_group_id` groups photos uploaded together; `field_bird` makes the photo that bird's "print" on the field-trip home page. `GET /api/photos` also returns `photo_ids` and `field_birds` per group, aligned with `image_urls`, which the admin uses to pick a print
+- Field-trip birds: the keys are `rwbl` (Red-winged Blackbird), `baea` (Bald Eagle), `hard` (Harlequin Duck), `amro` (American Robin), `nomo` (Northern Mockingbird), `sosp` (Song Sparrow), `cago` (Canada Goose), defined in `server/fieldTrip.js` (`FIELD_BIRDS`). Only `baea`, `hard`, `amro` and `nomo` can carry a project (`PROJECT_BIRDS`): the blackbird shows About, the sparrow Contact and the geese Writing, so a project on them would never appear and mirrored for the admin in `client/src/app/(site)/admin/fieldBirds.js`. Any other value is a 400. A bird carries at most one project and has at most one print: setting a bird clears it from every other project (or photo) in the same transaction, and partial unique indexes (`projects_field_bird_key`, `photos_field_bird_key`) back that up. Set them from Admin → Projects ("Field trip bird") and Admin → Photos (Edit a set, then the select under a photo)
 - `site_content` - editable site copy as `key`/`value` rows. Defaults live in `CONTENT_DEFAULTS` in `server/index.js` and are mirrored in `client/src/lib/content.js` (which also defines the admin editor's field groups). Keys are seeded on startup with `ON CONFLICT DO NOTHING`, so edits are never overwritten. Only keys in `CONTENT_DEFAULTS` are accepted by the API.
 - `page_views` - analytics rows behind the admin overview
 
@@ -103,6 +106,19 @@ npm run dev      # dev server with Turbopack on port 3000
 npm run build    # production build
 npm run lint     # ESLint
 ```
+
+The Docker build runs `client/scripts/build.sh` instead of `npm run build`:
+the same `next build`, retried up to four times when (and only when) next/font
+failed to download a Google font. Google now and then answers a variable font
+(Jost and Nunito Sans have been seen) with a `fonts.gstatic.com/l/font?kit=...`
+URL that has no file extension, and Next 15's loader throws "Cannot read
+properties of null (reading '1')" on it; asking again gets the normal file.
+Next 16 handles those URLs, so the retry can go with that upgrade. Self-hosting
+the same faces from `@fontsource` packages was tried and rejected: those files
+carry TrueType hinting that Google strips (so they are larger, and render
+differently where hinting is applied, e.g. Windows), and fontsource's static
+instances of the variable spine fonts do not match the variable fonts'
+outlines.
 
 ### Server (Express) — without Docker
 
@@ -211,21 +227,23 @@ Photos are served in three sizes and the client picks deliberately:
 | ~2048px WebP | `<name>__display.webp` | the large carousel image |
 | original JPEG | `<name>.jpg` | the explicit "Download full resolution" link only |
 
-`GET /api/photos` returns `thumb_urls`, `display_urls`, `image_urls` and `image_bytes` per group, each falling back to the original when a derivative is not ready. Helpers live in `client/src/lib/photos.js`. `/uploads/*` is served `immutable, max-age=1y` because upload filenames are unique per upload (`resume.pdf` is the exception and gets a 5-minute TTL).
+`GET /api/photos` returns `thumb_urls`, `display_urls`, `image_urls` and `image_bytes` per group, each falling back to the original when a derivative is not ready. Helpers live in `client/src/lib/photos.js`. `/uploads/*` is served `immutable, max-age=1y` because upload filenames are unique per upload (`resume.pdf` and `books/*.json` are the exceptions and get a 5-minute TTL; book covers are rewritten in place but their URLs carry `?v=<mtime>`).
 
 Originals average ~10 MB; thumbnails average ~29 KB. Rendering originals directly is what made the gallery unusable — do not point a grid or thumbnail strip at `image_urls`.
 
 ## Client Page Structure
 
-Pages live in two places under `client/src/app/`:
+Pages live in three places under `client/src/app/`:
 
+- `(home)/` — the home page `/`, the "field trip": a first-person 3D salt marsh (three.js, installed from npm) where visitors photograph birds to read about Roger's work, with a 3D notice board of projects and posts and a little free library of recently read Kobo books. `FieldTrip.js` server-renders all the readable markup (intro, board sheet with notes and books, text version), so crawlers, link previews and visitors without WebGL get the content; `engine/main.js` starts after hydration, builds the scene and drives that markup directly (React never re-renders it), and `engine/library.js` builds the book box. The engine imports three.js only through `engine/three.js`, which re-exports the classes it uses so the bundle tree-shakes (523 KB instead of 689 KB raw); a new `THREE.X` must be added there or it is undefined at runtime. The engine renders adaptively: a frame-time governor steps the resolution (then MSAA) down only on machines that cannot hold ~40 fps, canvases larger than 4K render at ~1.5x, and rendering pauses while the text version, board sheet or journal covers the scene or the tab is hidden. Data is shaped on the server in `client/src/lib/fieldtrip.js`. `fieldtrip.css` scopes every rule under `.ft`; fonts come from `(home)/fonts.js`, including stand-ins for the book-spine fonts. Only the faces the first screen uses are preloaded: Newsreader's italic (Latin names on bird cards) is a separate, non-preloaded call of the same family, which `FieldTrip.js` fetches once the page has loaded, and the spine fonts load when the library draws. `(home)/layout.js` preconnects to the API origin (covers, page-view log) when it differs from the site's. `window.ft` is a debug hook, enabled only on localhost or with `?ftdebug`. The design history and QA tooling are outside the repo (`~/Documents/GitHub/minipc/prototypes/`)
 - `(site)/` — a route group (no URL segment) holding every classic page. Its `layout.js` adds the header, footer and dark theme. Imports that leave the group use the `@/` alias (`@/lib/...`, `@/app/components/...`).
 - `cv/` — the recruiter page, with its own `layout.js` (Newsreader / IBM Plex fonts, light palette with a dark variant) and no header. The root `layout.js` is bare (html, body, logger) so each area brings its own look; `not-found.js` and `error.js` render under the root alone.
 
 Routes:
 
 - `/cv` — recruiter page: name, role, `cv_summary`, links (email, résumé, GitHub, LinkedIn when set), projects with `show_on_cv` and their summaries, blog list, About, Contact. Plain server-rendered text, printable
-- `/` — home page: Hero, About, Projects, Blogs, Contact, latest-photos teaser (server-rendered)
+- `/` — the field trip (see above)
+- `/classic` — the original single-page home: Hero, About, Projects, Blogs, Contact, latest-photos teaser (server-rendered). The header's About/Projects/Blogs/Contact links point at its anchors
 - `/projects/[id]` — individual project detail
 - `/blogs/[id]` — individual blog post (renders Markdown via `react-markdown` + `remark-gfm`)
 - `/photos` — photo gallery grid
@@ -240,7 +258,7 @@ Routes:
 - `/admin/photos` — manage photo gallery
 - `/admin/resume` — replace the resume PDF
 
-All admin pages share `AdminShell` (`client/src/app/admin/AdminShell.js`) for navigation, the JWT session countdown, and logout.
+All admin pages share `AdminShell` (`client/src/app/(site)/admin/AdminShell.js`) for navigation, the JWT session countdown, and logout.
 
 ## Image Upload Details
 
@@ -282,6 +300,66 @@ Two things keep a new resume from showing stale:
   flush an admin upload triggers runs before the render finishes, so on its own
   it would cache `/resume` with the old images for an hour.
 
+## Kobo books
+
+The field-trip home page's little free library shows Roger's recently
+finished books. They live in `uploads/books/` in the `server_uploads` volume:
+
+- `books.json` — the Kobo export (`~/kobo-reading/export/books.json`), copied as is
+- `covers/<id>.jpg` — covers fetched from **Open Library**, never the export's own `covers/`
+- `covers.json` — `{ "<id>": { "source": "Open Library", "url": "<credit page>" } }`
+
+`GET /api/books` returns `{ updated, books: [...] }`. Each book keeps only
+`id, title, author, series, series_index, genres, finished, finished_window,
+format, pages, measured, height_in, width_in, thickness_in, publisher, year,
+isbn, spine` (`spine`: `bg, ink, accent` as `#rrggbb`, `font`, `art` = three
+numbers in [0,1]), plus `cover_url` (absolute,
+`/uploads/books/covers/<id>.jpg?v=<mtime ms>`, or null when the file is
+missing) and `cover_credit` (`{ label: "Open Library", url }` when there is a
+cover and `covers.json` has an `https://openlibrary.org/` link for it, else
+null). A book with a bad id (`/^[A-Za-z0-9_-]{1,32}$/`), no title or an invalid
+spine is dropped; optional fields of the wrong type become null. A missing
+file gives `{ updated: null, books: [] }`. Both JSON files are re-read only
+when their mtime or size changes. The sanitiser is `server/fieldTrip.js`, tested
+in `server/test/fieldTrip.test.js`.
+
+Publish from the Mac after each Kobo sync (it is the step that follows one):
+
+```bash
+scripts/publish-books.sh            # fetch covers, upload, flush the page cache
+scripts/publish-books.sh --dry-run  # resolve covers and print the plan; nothing is sent to the box
+```
+
+Like `publish-resume.sh` it needs only SSH to `rkadmin@rk-minipc`. Covers are
+looked up by ISBN (`covers.openlibrary.org/b/isbn/<isbn>-L.jpg?default=false`,
+credited to `openlibrary.org/isbn/<isbn>`), then by a title/author search whose
+first result with a cover and a matching title wins (credited to its
+`/works/...` page); no match means no cover. Requests are sequential, at most
+one a second, with the User-Agent `portfolio-books-sync/1.0`, and answers are
+cached in `~/.cache/portfolio-books/` (covers by ISBN or `cover_i`; "no cover"
+answers are retried after 30 days), so a sync normally makes no requests.
+When `jpegtran` is installed (Homebrew `jpeg-turbo`), each cover is rewritten
+with `jpegtran -optimize -copy all`, which only re-encodes the Huffman tables:
+the decoded pixels are identical and the files ~4% smaller. The optimised
+copies are cached under `opt/` by the source's SHA-1, so a cover's mtime (its
+URL's `?v=`) changes once, when it is first optimised, and then stays stable.
+Covers stay JPEG at Open Library's size (≤500 px tall), which is already below
+what the 3D library (512 px cap) and the book card (128 CSS px wide, 256-384
+device px) can use, so they are not resized. The
+files are streamed as a tar into `books/.incoming/` through `docker exec -i` on
+the API container (its root is read-only; the volume is not), then renamed into
+place: covers, then `covers.json`, then `books.json`, so a half-copied export
+is never served. Covers no longer in the export are removed last. Finally it
+POSTs to `http://localhost:3000/api/revalidate` from inside the client
+container with that container's `REVALIDATE_SECRET` (never printed) and checks
+`GET /api/books` from inside the API container. `SERVER_CONTAINER`,
+`CLIENT_CONTAINER`, `BOOKS_SYNC_HOST`, `BOOKS_EXPORT_DIR` and
+`BOOKS_COVER_CACHE` point it elsewhere, e.g. at a staging stack.
+
+`/uploads` is served with `dotfiles: 'ignore'`, which keeps `books/.incoming/`
+private while it is being filled, and `books/*.json` get a 5-minute TTL instead
+of the immutable year.
+
 ## Rendering author-written Markdown
 
 Project descriptions, blog posts and the About/Contact copy are written with a
@@ -306,9 +384,32 @@ site:
    headings at body size, because Tailwind's preflight resets them.
 
 The current render sites are the project and blog detail pages, `About`,
-`Contact`, and `MarkdownPreview` (`client/src/app/admin/MarkdownPreview.js`),
+`Contact`, and `MarkdownPreview` (`client/src/app/(site)/admin/MarkdownPreview.js`),
 which the project and blog editors show beside the textarea at all times so a
 pasted URL visibly becomes a link before publishing.
+
+## Resource limits and capacity
+
+`docker-compose.yml` caps each service (`mem_limit`, `cpus`, `pids_limit`;
+compose applies them without swarm) so the site cannot starve the other
+services on rk-minipc: client 1 GB / 2 CPUs, server 512 MB / 1.5 CPUs, worker
+2 GB / 2 CPUs at half CPU weight, db 512 MB / 1 CPU. The sizing and the
+measurements behind it are in the comment at the top of the file. Two things
+to keep in mind when changing them: the client's cache tmpfs mounts (up to 320
+MB) count against the client's memory limit, and the worker's peak is a full
+decode of the largest photo it converts (~500 MB for 48 MP), so do not cap it
+near that. Node sizes its heap to half its container's limit on its own.
+Changing a limit needs only `docker compose up -d <service>` (no rebuild).
+
+Measured on the box against the staging stack (2026-12-20): a cached `/` costs
+the client ~4 ms of CPU (~200 req/s on one connection, ~670 req/s at 50, p95
+108 ms); an uncached render 40-90 ms; `/api/books` ~0.8 ms and a cover ~1.3 ms
+of API CPU. Next gzips `/_next/static` files on every request it serves (the
+three.js chunk costs ~27 ms of CPU each), but Cloudflare caches them, so the
+origin pays that only on an edge miss (after a deploy, or a visitor at a cold
+Cloudflare location). The API allows CORS preflights to be cached for 10
+minutes (`maxAge` in `server/index.js`), so the per-visit page-view log is one
+request after the first.
 
 ## Server-side rendering
 

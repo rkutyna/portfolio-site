@@ -1,4 +1,6 @@
-// Home page.
+// Classic home page (/classic). The field-trip scene is the home page now; this
+// is the original single-page portfolio, kept reachable from the header and the
+// scene.
 //
 // Rendered on the server so the copy, projects and blog list arrive with the
 // HTML instead of appearing after a round of client-side fetches.

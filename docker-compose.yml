@@ -8,12 +8,32 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
+# Resource ceilings. rk-minipc (4-core N100, 7 GB) also runs life-organizer,
+# homebridge and a browser container, so no portfolio service may take the
+# whole box. These are caps, not reservations: idle, the four use ~140 MB.
+# Sized from measurements (2026-12-20) with wide margins:
+#   client  peak 143 MB in 10 days of prod, 137 MB under a 50-connection load
+#           test; its two cache tmpfs mounts (up to 320 MB) are charged to the
+#           container too, hence 1 GB.
+#   server  peak 286 MB including page cache from uploads (reclaimable); ~60 MB
+#           anonymous.
+#   worker  sharp peaks at ~480 MB on a 48 MP frame, and a LibRaw decode of a
+#           48 MP phone DNG needs ~500 MB; steps run one at a time. 2 GB covers
+#           ~100 MP frames, so a real upload is never OOM-killed.
+#   db      peak 36 MB.
+# Node sizes its heap to half the cgroup limit, so no --max-old-space-size is
+# needed. CPU caps only slow a service down; they never kill it. `docker
+# compose up -d` applies changes here without rebuilding anything.
+
 services:
   server:
     build: ./server
     container_name: portfolio-api-server
     restart: unless-stopped
     logging: *default-logging
+    mem_limit: 512m
+    cpus: 1.5
+    pids_limit: 200
     ports:
       - "127.0.0.1:3001:3001"
     networks:
@@ -60,6 +80,9 @@ services:
     container_name: portfolio-web-client
     restart: unless-stopped
     logging: *default-logging
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 200
     environment:
       # Server-side rendering talks to the API container directly; going out
       # through the public hostname would leave the tunnel and come back.
@@ -95,6 +118,12 @@ services:
     container_name: portfolio-photo-worker
     restart: unless-stopped
     logging: *default-logging
+    mem_limit: 2g
+    cpus: 2
+    # Half the default CPU weight: when the box is busy, page requests win
+    # over a photo conversion, which can wait.
+    cpu_shares: 512
+    pids_limit: 200
     environment:
       - API_SERVER_URL=${API_SERVER_URL}
       - DB_HOST=db
@@ -132,6 +161,9 @@ services:
     container_name: portfolio-postgres-db
     restart: unless-stopped
     logging: *default-logging
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 200
     environment:
       - POSTGRES_USER=${PORTFOLIO_DB_USER:-myuser}
       - POSTGRES_PASSWORD=${PORTFOLIO_DB_PASSWORD:?Set PORTFOLIO_DB_PASSWORD in .env}

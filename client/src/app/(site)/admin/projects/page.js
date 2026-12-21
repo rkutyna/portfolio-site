@@ -5,8 +5,10 @@ import { useAdminAuth, getToken, adminFetch, errorMessage } from "../useAdminAut
 import AdminShell from "../AdminShell";
 import { MarkdownEditor } from "../MarkdownPreview";
 import ImageOrder, { moveItem } from "../ImageOrder";
+import { PROJECT_BIRDS, birdName } from "../fieldBirds";
 
 const SUMMARY_MAX = 600;
+const HIGHLIGHTS_MAX = 600;
 
 // The two fields that feed the recruiter page (/cv): a short summary, and
 // whether the project appears there at all.
@@ -32,18 +34,58 @@ function CvFields({ value, onChange }) {
   );
 }
 
+// The field-trip home page: which bird carries this project, and a few short
+// highlight lines shown with it. `projects` and `selfId` label the birds that
+// already carry another project (choosing one moves it here).
+function FieldTripFields({ value, onChange, projects, selfId }) {
+  const carrier = (key) => projects.find(p => p.field_bird === key && p.id !== selfId);
+  return (
+    <div className="space-y-2">
+      <label className="block text-sm text-slate-300">
+        Field trip bird
+        <select
+          className="mt-1 block w-full px-3 py-2 bg-white/10 border border-white/20 rounded text-sky-100 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
+          value={value.field_bird}
+          onChange={e => onChange({ field_bird: e.target.value })}
+        >
+          <option value="" className="bg-slate-900">None</option>
+          {PROJECT_BIRDS.map(b => {
+            const other = carrier(b.key);
+            return (
+              <option key={b.key} value={b.key} className="bg-slate-900">
+                {b.name}{other ? ` (now carries "${other.title}", will move here)` : ""}
+              </option>
+            );
+          })}
+        </select>
+      </label>
+      <label className="block text-sm text-slate-300">
+        Highlights (one per line, up to 3 shown)
+        <textarea
+          className="mt-1 w-full px-3 py-2 bg-white/10 border border-white/20 rounded text-sky-100 placeholder-slate-300/70 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
+          rows={3}
+          maxLength={HIGHLIGHTS_MAX}
+          placeholder="Short lines, e.g. a result or what the project taught you"
+          value={value.highlights}
+          onChange={e => onChange({ highlights: e.target.value })}
+        />
+      </label>
+    </div>
+  );
+}
+
 export default function AdminProjects() {
   const verified = useAdminAuth();
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [form, setForm] = useState({ title: "", description: "", project_url: "", summary: "", show_on_cv: true, images: [], video: null });
+  const [form, setForm] = useState({ title: "", description: "", project_url: "", summary: "", show_on_cv: true, field_bird: "", highlights: "", images: [], video: null });
   const [previewUrls, setPreviewUrls] = useState([]);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [videoUploadProgress, setVideoUploadProgress] = useState(null); // { current, total, stage }
   const [editId, setEditId] = useState(null);
-  const [editForm, setEditForm] = useState({ title: "", description: "", project_url: "", summary: "", show_on_cv: true, images: [] });
+  const [editForm, setEditForm] = useState({ title: "", description: "", project_url: "", summary: "", show_on_cv: true, field_bird: "", highlights: "", images: [] });
   const [editOriginalImages, setEditOriginalImages] = useState([]);
 
 
@@ -150,6 +192,8 @@ export default function AdminProjects() {
       formData.append("project_url", form.project_url);
       formData.append("summary", form.summary);
       formData.append("show_on_cv", String(form.show_on_cv));
+      formData.append("field_bird", form.field_bird);
+      formData.append("highlights", form.highlights);
       if (form.images && form.images.length) {
         form.images.forEach(file => formData.append("images", file));
       }
@@ -165,7 +209,7 @@ export default function AdminProjects() {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error || "Failed to create project");
       }
-      setForm({ title: "", description: "", project_url: "", summary: "", show_on_cv: true, images: [], video: null });
+      setForm({ title: "", description: "", project_url: "", summary: "", show_on_cv: true, field_bird: "", highlights: "", images: [], video: null });
       fetchProjects();
     } catch (err) {
       setError(err.message);
@@ -197,6 +241,8 @@ export default function AdminProjects() {
       project_url: project.project_url || "",
       summary: project.summary || "",
       show_on_cv: project.show_on_cv !== false,
+      field_bird: project.field_bird || "",
+      highlights: project.highlights || "",
       images: project.images || [],
     });
     setEditOriginalImages(project.images || []);
@@ -219,9 +265,11 @@ export default function AdminProjects() {
           project_url: editForm.project_url,
           summary: editForm.summary,
           show_on_cv: editForm.show_on_cv,
+          field_bird: editForm.field_bird,
+          highlights: editForm.highlights,
         }),
       });
-      if (!res.ok) throw new Error("Failed to update project");
+      if (!res.ok) throw new Error(await errorMessage(res, "Failed to update project"));
       if (editForm.images.join("\n") !== editOriginalImages.join("\n")) {
         const orderRes = await adminFetch(`/projects/${editId}/images/order`, {
           method: "PUT",
@@ -278,6 +326,9 @@ export default function AdminProjects() {
           <CvFields value={form} onChange={patch => setForm(f => ({ ...f, ...patch }))} />
         </div>
         <div className="mb-4">
+          <FieldTripFields value={form} onChange={patch => setForm(f => ({ ...f, ...patch }))} projects={projects} selfId={null} />
+        </div>
+        <div className="mb-4">
           <label className="block text-sm text-slate-300 mb-1">Images (JPEG, up to 10)</label>
           <input
             type="file"
@@ -324,6 +375,7 @@ export default function AdminProjects() {
               : "Creating..."
             : "Create Project"}
         </button>
+        {error && !editId && <p role="alert" className="text-red-400 text-sm">{error}</p>}
       </form>
 
       {error && <div className="text-red-400 mb-4 text-center">{error}</div>}
@@ -361,6 +413,7 @@ export default function AdminProjects() {
                       onChange={e => setEditForm(f => ({ ...f, project_url: e.target.value }))}
                     />
                     <CvFields value={editForm} onChange={patch => setEditForm(f => ({ ...f, ...patch }))} />
+                    <FieldTripFields value={editForm} onChange={patch => setEditForm(f => ({ ...f, ...patch }))} projects={projects} selfId={project.id} />
                     <ImageOrder
                       images={editForm.images}
                       onMove={(from, to) => setEditForm(f => ({ ...f, images: moveItem(f.images, from, to) }))}
@@ -369,6 +422,8 @@ export default function AdminProjects() {
                       <button type="submit" className="bg-emerald-600/80 text-white px-3 py-1 rounded border border-white/10 hover:bg-emerald-500/80" disabled={isSubmitting}>Save</button>
                       <button type="button" className="bg-white/10 text-sky-100 px-3 py-1 rounded border border-white/20 hover:bg-white/15" onClick={() => setEditId(null)}>Cancel</button>
                     </div>
+                    {/* save errors next to the button that caused them, not only at the top of the list */}
+                    {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
                   </form>
                 ) : (
                   <div>
@@ -376,6 +431,9 @@ export default function AdminProjects() {
                     <div className="text-slate-300 mb-1 line-clamp-2 text-sm">{project.description}</div>
                     {project.show_on_cv === false && (
                       <span className="inline-block text-xs text-slate-300 bg-white/10 border border-white/20 rounded px-2 py-0.5 mb-1 mr-1">Hidden from /cv</span>
+                    )}
+                    {project.field_bird && (
+                      <span className="inline-block text-xs text-emerald-200 bg-emerald-500/15 border border-emerald-400/20 rounded px-2 py-0.5 mb-1 mr-1">Carried by {birdName(project.field_bird) || project.field_bird}</span>
                     )}
                     {project.video_url && (
                       <span className="inline-block text-xs text-violet-300 bg-violet-500/20 border border-violet-400/20 rounded px-2 py-0.5 mb-1">Has video</span>
