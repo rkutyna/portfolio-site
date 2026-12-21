@@ -289,7 +289,7 @@ const slowTimer = setTimeout(()=>{ const g=$('#goBtn'); if(g.disabled && !g.hidd
 // ---------- 3D ----------
 async function init3D(){
 let THREE;
-try{ THREE = await import('three'); }
+try{ THREE = await import('./three'); } // named re-exports only, so the chunk tree-shakes
 catch(e){ fail3D('The 3D marsh could not load.'); return; }
 if(stopped) return;
 canvas = document.createElement('canvas');
