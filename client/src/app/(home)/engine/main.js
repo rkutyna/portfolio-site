@@ -424,7 +424,7 @@ function cattailGeo(h){ return merge([[new THREE.CylinderGeometry(.016,.024,h,4)
 const cattailMat = swayMat();
 const CLUMPS=[]; for(let i=0;i<80;i++){ const x=R(-95,95); const z=shoreZ(x)+R(-5,1.5); if((Math.abs(x)<3.2&&z>-12)||(x>-2.5&&x<5&&z<-9&&z>-40)) {i--;continue} CLUMPS.push([x,z,R(1.5,4)]) }
 CLUMPS.push([-4.6,-11.8,2.2],[-6.5,-10,2.5]);
-for(const h of [1.9,2.4,2.9]) scatter(cattailGeo(h), cattailMat, 340, (p,s)=>{const c=CLUMPS[(rnd()*CLUMPS.length)|0]; const a=R(0,6.28), r=Math.sqrt(rnd())*c[2]; const x=c[0]+Math.cos(a)*r, z=c[1]+Math.sin(a)*r; if(Math.abs(x)<2.4&&z>-11) return null; if(Math.hypot(x+4.2,z+11.5)<.35) return null; if(Math.hypot(x-3,z+7.6)<2.2||Math.hypot(x-2,z+9.3)<1.4) return null; const y=groundY(x,z); if(y>.5||y<-1.6) return null; p.set(x,y,z); const k=R(.85,1.1); s.set(k,1,k); return true});
+for(const h of [1.9,2.4,2.9]) scatter(cattailGeo(h), cattailMat, 340, (p,s)=>{const c=CLUMPS[(rnd()*CLUMPS.length)|0]; const a=R(0,6.28), r=Math.sqrt(rnd())*c[2]; const x=c[0]+Math.cos(a)*r, z=c[1]+Math.sin(a)*r; if(Math.abs(x)<2.4&&z>-11) return null; if(Math.hypot(x+4.2,z+11.5)<.35) return null; if(Math.hypot(x-2.45,z+9.55)<2.2) return null; /* the notice board, BOARD_POS */ const y=groundY(x,z); if(y>.5||y<-1.6) return null; p.set(x,y,z); const k=R(.85,1.1); s.set(k,1,k); return true});
 const grassGeo = merge([[new THREE.ConeGeometry(.07,.9,3).translate(0,.45,0),'#c2a663'],[new THREE.ConeGeometry(.06,.8,3).translate(0,.4,0).rotateZ(.35),'#b39352'],[new THREE.ConeGeometry(.06,.7,3).translate(0,.35,0).rotateZ(-.4).rotateY(1),'#a88a4c']]);
 scatter(grassGeo, swayMat(), 2200, (p,s)=>{const x=R(-80,80), z=R(-8,70); const d=z-shoreZ(x); if(d<-.5||(Math.abs(x)<1.6&&z<18)) return null; p.set(x,groundY(x,z)-.05,z); const k=R(.6,1.25); s.set(k,k*R(.8,1.4),k); return true});
 // hero cattail for the blackbird
@@ -618,7 +618,8 @@ on(window, 'resize', ()=>{ resize(); layoutHud(); if(!userMoved) setStartView() 
 
 
 // ---------- notice board (one canvas texture; notes are hit-tested in canvas space) ----------
-const BOARD_POS = new THREE.Vector3(3.0, 2.3, -7.6);
+// front-right corner of the deck, just right of the start view and clear of the eagle's line
+const BOARD_POS = new THREE.Vector3(2.45, 2.3, -9.55);
 const BW = 2.6, BH = 1.5, TW = 2048, TH = Math.round(TW*BH/BW);
 const boardGroup = new THREE.Group(); boardGroup.position.copy(BOARD_POS);
 boardGroup.rotation.y = Math.atan2(CAM.x-BOARD_POS.x, CAM.z-BOARD_POS.z); scene.add(boardGroup);
@@ -727,7 +728,8 @@ function centerLeftOfCard(c){
 }
 
 // ---------- little free library (recently finished Kobo books; module in ./library) ----------
-const LIB_POS = new THREE.Vector3(2.0, .585, -9.3);
+// on the deck by the right rail (deck top .585), right of the board as you turn
+const LIB_POS = new THREE.Vector3(1.85, .585, -7.45);
 function libHit(x,y){ if(!lib) return null; ndc.set(x/innerWidth*2-1, -(y/innerHeight)*2+1); ray.setFromCamera(ndc, camera); return lib.hitTest(ray) }
 let hoverBook = null;
 if(BOOKS.length){
@@ -912,7 +914,7 @@ function frame(now){
   renderer.setRenderTarget(rt); renderer.render(scene,camera); renderer.setRenderTarget(null); renderer.render(postScene,postCam);
   if(!stopped) rafId=requestAnimationFrame(frame);
 }
-if(/^(localhost|127\.0\.0\.1)$/.test(location.hostname) || /[?&]ftdebug\b/.test(location.search)) window.ft={root,look:(y,p)=>{yawT=yaw=y;pitchT=pitch=p},binos:(o)=>{setBinos(o);fov=o?FOV_BINO:FOV_WIDE},style:setStyle,birds,lookAtBird:(k)=>{const b=birds.find(x=>x.key===k);b.obj.getWorldPosition(b.center);lookAt(b.center,true)},snapCenter:()=>snapAt(innerWidth/2,innerHeight/2),screenOf,faceBoard:()=>{faceBoard();yaw=yawT;pitch=pitchT},notes:NOTES};
+if(/^(localhost|127\.0\.0\.1)$/.test(location.hostname) || /[?&]ftdebug\b/.test(location.search)) window.ft={root,groundY,THREE,camera,scene,renderer,look:(y,p)=>{yawT=yaw=y;pitchT=pitch=p},binos:(o)=>{setBinos(o);fov=o?FOV_BINO:FOV_WIDE},style:setStyle,birds,lookAtBird:(k)=>{const b=birds.find(x=>x.key===k);b.obj.getWorldPosition(b.center);lookAt(b.center,true)},snapCenter:()=>snapAt(innerWidth/2,innerHeight/2),screenOf,faceBoard:()=>{faceBoard();yaw=yawT;pitch=pitchT},notes:NOTES};
 setStartView();
 rafId=requestAnimationFrame(frame);
 clearTimeout(slowTimer);

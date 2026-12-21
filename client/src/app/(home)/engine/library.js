@@ -8,8 +8,9 @@
 //   scene.add(lib.group);  lib.hitTest(raycaster) -> {book} | {box:true} | null
 //   lib.setHover(book|null);  lib.bounds;  lib.dispose();
 //
-// Books lie flat, front cover up, spine toward the door, so titles read left to
-// right; each shelf holds two stacks, newest first from the top-left stack down.
+// Books stand upright on the two shelves, spine toward the door and titles reading
+// top to bottom, newest first from the top shelf's left end; the last book on a
+// shelf leans on its neighbour when there is room.
 
 const IN = 0.0254;          // metres per inch
 const BOOK_SCALE = 1.5;     // books are drawn 1.5x real size so spines read from ~1.8 m
@@ -19,9 +20,9 @@ const MAX_BOOKS = 16;
 const BW = 0.84;            // outer width of the body
 const BD = 0.45;            // outer depth of the body
 const TW = 0.022;           // wall thickness
-const POST_H = 1.25;        // top of post = underside of the box
+const POST_H = 1.0;         // top of post = underside of the box
 const FLOOR_T = 0.03;       // bottom plate
-const EAVE = 1.86;          // top of the side walls
+const EAVE = 1.93;          // top of the side walls (each shelf clears a 9.4 in book at 1.5x)
 const RISE = 0.26;          // gable rise above the eave
 const OVER = 0.06;          // roof overhang (sides)
 const OVER_Z = 0.07;        // roof overhang (front and back)
@@ -204,9 +205,9 @@ function plaqueTexture(THREE) {
   return t;
 }
 
-// ---------- layout: contiguous groups (newest first) into four stacks ----------
+// ---------- layout: contiguous groups (newest first) onto the two shelves ----------
 function partition(th, parts) {
-  // minimise the tallest stack; groups stay in order
+  // minimise the longest row; groups stay in order
   const n = th.length, pre = [0];
   for (const t of th) pre.push(pre[pre.length - 1] + t);
   const best = Array.from({ length: parts + 1 }, () => new Array(n + 1).fill(Infinity));
@@ -337,26 +338,21 @@ export async function createLibrary({ THREE, books = [], coverUrl = () => null, 
 
   // ---------- books ----------
   const valid = books.filter((b) => b && b.height_in > 0 && b.width_in > 0 && b.thickness_in > 0);
-  const slotW = OPEN_HALF - 0.006;    // each stack gets half the opening, less a little air
+  const clearLow = SHELF_TOP - SHELF_T - FLOOR_TOP, clearHigh = Math.min(CEIL - 0.02, DOOR_Y1 - RAIL - 0.008) - SHELF_TOP;
+  const headroom = Math.min(clearLow, clearHigh) - 0.012;
   const longest = Math.max(0.1, ...valid.slice(0, MAX_BOOKS).map((b) => b.height_in * IN));
-  const scale = Math.min(BOOK_SCALE, slotW / longest);
+  const scale = Math.min(BOOK_SCALE, headroom / longest);
   const u = IN * scale;
-  const capHigh = Math.min(CEIL - 0.02, DOOR_Y1 - RAIL - 0.008) - SHELF_TOP,   // keep the top spine below the top rail
-    capLow = SHELF_TOP - SHELF_T - FLOOR_TOP - 0.03;
-  const cap = Math.min(capHigh, capLow);
-  const list = valid.filter((b) => b.thickness_in * u <= cap);   // a book too thick for a shelf is left out
+  const ROW_X0 = -OPEN_HALF + 0.012, ROW_W = 2 * OPEN_HALF - 0.024, GAP = 0.0015;
+  const list = valid.filter((b) => b.thickness_in * u <= ROW_W);
   let n = Math.min(MAX_BOOKS, list.length), layout = null;
   for (; n > 0; n--) {
-    layout = partition(list.slice(0, n).map((b) => b.thickness_in * u + 0.0012), 4);
-    if (layout.tallest <= cap) break;
+    layout = partition(list.slice(0, n).map((b) => b.thickness_in * u + GAP), 2);
+    if (layout.tallest <= ROW_W) break;
   }
   if (!n) layout = null;
   const shown = list.slice(0, n);
-  const stackPos = [
-    [-OPEN_HALF / 2, SHELF_TOP], [OPEN_HALF / 2, SHELF_TOP],
-    [-OPEN_HALF / 2, FLOOR_TOP], [OPEN_HALF / 2, FLOOR_TOP],
-  ];
-
+  const shelfY = [SHELF_TOP, FLOOR_TOP];   // top shelf first
   const paperTex = own(pageTexture(THREE));
   const paperMat = own(new THREE.MeshLambertMaterial({ map: paperTex, color: 0xffffff }));
   const fontKeys = new Set(), entries = [];
@@ -418,24 +414,29 @@ export async function createLibrary({ THREE, books = [], coverUrl = () => null, 
     entries.push({ b, mesh, spineMat, coverMat, sc, sx, spineTex, cover, L, W, T, bulge });
   });
 
-  // stack them
+  // stand them up: the flat book (length along x, thickness up y) turns -90 deg about z,
+  // so it runs from y=-L/2 to L/2 with its left face at x=0 and its spine still toward +z
+  const LEAN = 0.2;
   layout?.groups.forEach(([j0, j1], s) => {
-    const [sxc, y0] = stackPos[s];
-    let y = y0;
-    for (let j = j1 - 1; j >= j0; j--) {   // oldest at the bottom, newest on top
+    const floor = shelfY[s];
+    let x = ROW_X0, prev = null;
+    for (let j = j0; j < j1; j++) {   // newest at the left
       const e = entries[j], b = e.b;
-      const jx = (wobble(b.id, "x") - 0.5) * 0.022, jz = (wobble(b.id, "z") - 0.5) * 0.012;
-      const yaw = (wobble(b.id, "r") - 0.5) * 0.05;
-      // keep the spine inside its half of the glass
-      const cx = sxc + jx;
-      const lim = sxc < 0 ? [-OPEN_HALF + e.L / 2 + 0.004, -0.003 - e.L / 2] : [0.003 + e.L / 2, OPEN_HALF - e.L / 2 - 0.004];
-      const xx = lim[0] <= lim[1] ? Math.max(lim[0], Math.min(lim[1], cx)) : sxc;
-      const front = FRONT - SPINE_GAP - e.bulge - Math.abs(Math.sin(yaw)) * e.L / 2;
-      e.base = new THREE.Vector3(xx, y, front - e.W / 2 + jz - 0.006);
+      const jz = (wobble(b.id, "z") - 0.5) * 0.012;
+      const yaw = (wobble(b.id, "r") - 0.5) * 0.06;
+      let tilt = 0;
+      if (j === j1 - 1 && prev && j1 - j0 > 1) {   // the last book leans left if it has the room
+        const reach = prev.L >= e.L * Math.cos(LEAN) ? e.L * Math.sin(LEAN) : prev.L * Math.tan(LEAN);
+        if (x + reach + e.T * Math.cos(LEAN) <= ROW_X0 + ROW_W) { tilt = LEAN; x += reach; }
+      }
+      // with tilt, the bottom-left corner stays at (x, floor)
+      const front = FRONT - SPINE_GAP - e.bulge - Math.abs(Math.sin(yaw)) * e.T / 2;
+      e.base = new THREE.Vector3(x - (e.L / 2) * Math.sin(tilt), floor + (e.L / 2) * Math.cos(tilt), front - e.W / 2 + jz - 0.006);
+      e.mesh.rotation.set(0, yaw, -Math.PI / 2 + tilt);
       e.mesh.position.copy(e.base);
-      e.mesh.rotation.y = yaw;
       e.yaw = yaw;
-      y += e.T + 0.0012;
+      x += e.T + GAP;
+      prev = e;
       group.add(e.mesh);
     }
   });
