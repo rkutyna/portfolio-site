@@ -9,7 +9,14 @@ import {
   Oswald, Jost, Nunito_Sans, Anton, Roboto_Slab, Bungee_Inline, Source_Serif_4, Cabin,
 } from "next/font/google";
 
-export const serif = Newsreader({ subsets: ["latin"], variable: "--ft-serif", weight: ["400", "600"], style: ["normal", "italic"] });
+// Newsreader's italic is a second call so that it is not preloaded: only the
+// Latin names on bird cards use it, and preloading it put 64 KB on every first
+// visit's critical path. Next 15 keeps Google's family name, so both calls
+// declare faces of the one family "Newsreader" (the same @font-face rules
+// Google serves) and text renders exactly as with a single call. FieldTrip.js
+// fetches the italic once the page has loaded, before any card can open.
+export const serif = Newsreader({ subsets: ["latin"], variable: "--ft-serif", weight: ["400", "600"], style: ["normal"] });
+const serifItalic = Newsreader({ subsets: ["latin"], preload: false, weight: ["400", "600"], style: ["italic"] });
 export const sans = IBM_Plex_Sans({ subsets: ["latin"], variable: "--ft-sans", weight: ["400", "500", "600"] });
 export const mono = IBM_Plex_Mono({ subsets: ["latin"], variable: "--ft-mono", weight: ["400", "500"] });
 
@@ -33,5 +40,6 @@ export const canvasFonts = {
     charter: charter.style.fontFamily, gill: gill.style.fontFamily,
   },
 };
-// the spine fonts' @font-face rules only exist where their classes are used
-export const spineFontClasses = [din, futura, avenir, impact, rockwell, phosphate, charter, gill].map((f) => f.className).join(" ");
+// the italic's and the spine fonts' @font-face rules only exist where their
+// classes are used (layout.js puts them on a hidden span)
+export const lazyFontClasses = [serifItalic, din, futura, avenir, impact, rockwell, phosphate, charter, gill].map((f) => f.className).join(" ");
