@@ -16,7 +16,8 @@ export default function Header({ brandName = 'Roger Kutyna' }) {
               </Link>
             </div>
             {/* Desktop nav */}
-            <nav className="hidden md:block">
+            <nav className="hidden lg:block">
+              {/* Motorcycles is a separate site behind the same domain: a plain <a>, not <Link> */}
               <ul className="flex gap-1 sm:gap-2">
                 <li>
                   <Link href="/" className="px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors">
@@ -49,6 +50,11 @@ export default function Header({ brandName = 'Roger Kutyna' }) {
                   </Link>
                 </li>
                 <li>
+                  <a href="/motorcycles/" className="px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors">
+                    Motorcycles
+                  </a>
+                </li>
+                <li>
                   <Link href="/classic#contact" className="px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors">
                     Contact
                   </Link>
@@ -56,7 +62,7 @@ export default function Header({ brandName = 'Roger Kutyna' }) {
               </ul>
             </nav>
             {/* Mobile hamburger */}
-            <div className="md:hidden">
+            <div className="lg:hidden">
               <button
                 type="button"
                 className="inline-flex items-center justify-center rounded-md p-2 text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
@@ -84,7 +90,7 @@ export default function Header({ brandName = 'Roger Kutyna' }) {
           </div>
           {/* Mobile dropdown */}
           {mobileOpen && (
-            <div id="mobile-menu" className="md:hidden pb-4">
+            <div id="mobile-menu" className="lg:hidden pb-4">
               <ul className="space-y-1 rounded-lg border border-sky-300/60 bg-sky-100/60 backdrop-blur-lg p-2 shadow-sm">
                 <li>
                   <Link href="/" className="block px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors" onClick={() => setMobileOpen(false)}>
@@ -115,6 +121,11 @@ export default function Header({ brandName = 'Roger Kutyna' }) {
                   <Link href="/resume" className="block px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors" onClick={() => setMobileOpen(false)}>
                     Resume
                   </Link>
+                </li>
+                <li>
+                  <a href="/motorcycles/" className="block px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors" onClick={() => setMobileOpen(false)}>
+                    Motorcycles
+                  </a>
                 </li>
                 <li>
                   <Link href="/classic#contact" className="block px-3 py-2 rounded-md text-sky-900 hover:text-sky-950 hover:bg-sky-200/50 transition-colors" onClick={() => setMobileOpen(false)}>
