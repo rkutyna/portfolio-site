@@ -10,6 +10,7 @@
 // directly; React never re-renders it, so the two don't fight.
 import { useEffect, useRef } from "react";
 import { noteItems, seriesLabel } from "./notes";
+import SiteMenu from "./SiteMenu";
 
 const ext = { target: "_blank", rel: "noopener noreferrer" };
 const A = ({ l }) => (l.ext ? <a href={l.h} {...ext}>{l.l} →</a> : <a href={l.h}>{l.l} →</a>);
@@ -94,14 +95,7 @@ export default function FieldTrip({ data, fonts }) {
       <div id="flash" />
       <div id="marker" /><div id="arrow" />
 
-      <div className="hud tl"><div className="brand"><b>{site.name}</b><span>{site.role}</span></div></div>
-      <div className="hud tr">
-        <button className="chip" id="soundBtn" aria-pressed="false" aria-label="Sound">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" /><path id="soundWave" d="M16 9l5 6M21 9l-5 6" /></svg>
-          <span className="long">Sound</span>
-        </button>
-        <button className="chip" id="textBtn">Text version</button>
-      </div>
+      <SiteMenu site={site} />
       <div className="hud bl">
         <button className="chip" id="listBtn">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" /><path d="M5 17a3 3 0 0 1 3-3h11" /></svg>
@@ -121,7 +115,7 @@ export default function FieldTrip({ data, fonts }) {
       </div>
       <div id="tip" role="status" aria-live="polite" />
 
-      <div id="intro" role="dialog" aria-modal="true" aria-labelledby="introTitle">
+      <div id="intro" role="dialog" aria-labelledby="introTitle">
         <div className="introcard">
           <h1 id="introTitle">{site.name}</h1>
           <p className="role">{[site.role, ...site.details].join(" · ")}</p>

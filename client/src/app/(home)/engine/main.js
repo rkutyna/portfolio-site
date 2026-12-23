@@ -67,7 +67,7 @@ let found = new Set(store.get('ft-life-v1', []).filter(k=>SPECIES.some(s=>s.key=
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let started = false, game = null, lastAct = performance.now();
 let overlayAt = 0; const markOverlay = ()=>{ overlayAt = performance.now() };
-const stage = $('#stage'), card = $('#card'), intro = $('#intro');
+const stage = $('#stage'), card = $('#card'), intro = $('#intro'), topbar = $('#topbar');
 if(coarse) $('#howto').textContent = 'Drag to look, tap Binoculars (or press and hold) to zoom, tap a bird to photograph it.';
 
 // ---------- journal ----------
@@ -91,6 +91,7 @@ let onLayers = ()=>{}; // set by init3D: pauses the scene while a full-screen pa
 function syncInert(){
   const top = topModal();
   for(const el of root.children){
+    if(el===topbar){ el.inert = !!top && top!==intro; continue } // the site menu works over the intro
     el.inert = el===card ? (!card.classList.contains('open') || !!top) : (!!top && el!==top);
   }
   onLayers();
